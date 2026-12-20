@@ -532,16 +532,12 @@ private struct PopoverContentView: View {
                         .foregroundStyle(secondaryInk)
                         .frame(width: Self.leadingIconWidth)
 
-                    Slider(
-                        value: Binding(
-                            get: { Double(vm.frontTemperature) },
-                            set: {
-                                let snapped = Int(($0 / 100.0).rounded()) * 100
-                                vm.editFrontTemperature(snapped, immediate: false)
-                            }
-                        ),
-                        in: Double(FrontLightState.minKelvin)...Double(FrontLightState.maxKelvin),
-                        onEditingChanged: { vm.isDraggingFront = $0 }
+                    KelvinGradientSlider(
+                        value: vm.frontTemperature,
+                        in: FrontLightState.minKelvin...FrontLightState.maxKelvin,
+                        step: 100,
+                        onEditingChanged: { vm.isDraggingFront = $0 },
+                        onChange: { vm.editFrontTemperature($0, immediate: false) }
                     )
 
                     Text("\(String(vm.frontTemperature)) K")
