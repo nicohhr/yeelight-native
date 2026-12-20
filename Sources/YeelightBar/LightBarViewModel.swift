@@ -32,11 +32,20 @@ final class LightBarViewModel {
 
     private let client = YeelightLiveClient()
     private var pendingQueue = PendingCommandQueue()
-    private var drainTask: Task<Void, Never>?
+
+    // Serialized power intents + generation guards prevent toggle flicker and out-of-order races
+    private var pendingFrontPower: PowerState?
+    private var pendingBackPower: PowerState?
+    private var frontPowerGeneration: Int = 0
+    private var backPowerGeneration: Int = 0
+    private var inFlightFrontPowerGen: Int = 0
+    private var inFlightBackPowerGen: Int = 0
+
+    private var dispatchTask: Task<Void, Never>?
     private var monitorTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private let clock = ContinuousClock()
-    private var lastCommandSentAt: ContinuousClock.Instant?
+    private var lastSliderSentAt: ContinuousClock.Instant?
     private let minDragInterval: Duration = .milliseconds(150)
 
     var isConnected: Bool { connection.isConnected }
@@ -104,7 +113,13 @@ final class LightBarViewModel {
 
     func reconnect(forceDiscover: Bool) {
         monitorTask?.cancel()
+        dispatchTask?.cancel()
+        dispatchTask = nil
         pendingQueue.clear()
+        pendingFrontPower = nil
+        pendingBackPower = nil
+        inFlightFrontPowerGen = 0
+        inFlightBackPowerGen = 0
         connection = .searching
         lastError = nil
 
@@ -114,30 +129,32 @@ final class LightBarViewModel {
         }
     }
 
-    // MARK: - User Actions
+    // MARK: - User Actions (Strictly Serialized, Zero Race)
 
     func toggleFront() {
-        guard isConnected else { return }
-        let target: PowerState = frontOn ? .off : .on
-        frontOn = target.isOn
-        sendImmediate(YeelightProtocol.setPower(zone: .front, power: target, transition: Transition(durationMs: 250)))
+        setFrontPower(!frontOn)
     }
 
     func setFrontPower(_ on: Bool) {
-        guard isConnected, on != frontOn else { return }
-        toggleFront()
+        guard isConnected else { return }
+        if on == frontOn && pendingFrontPower == nil && inFlightFrontPowerGen == 0 { return }
+        frontOn = on
+        frontPowerGeneration += 1
+        pendingFrontPower = on ? .on : .off
+        ensureDispatcherRunning(urgent: true)
     }
 
     func toggleBack() {
-        guard isConnected else { return }
-        let target: PowerState = backOn ? .off : .on
-        backOn = target.isOn
-        sendImmediate(YeelightProtocol.setPower(zone: .back, power: target, transition: Transition(durationMs: 250)))
+        setBackPower(!backOn)
     }
 
     func setBackPower(_ on: Bool) {
-        guard isConnected, on != backOn else { return }
-        toggleBack()
+        guard isConnected else { return }
+        if on == backOn && pendingBackPower == nil && inFlightBackPowerGen == 0 { return }
+        backOn = on
+        backPowerGeneration += 1
+        pendingBackPower = on ? .on : .off
+        ensureDispatcherRunning(urgent: true)
     }
 
     func editFrontBrightness(_ value: Int) {
@@ -146,7 +163,7 @@ final class LightBarViewModel {
         guard clamped != frontBrightness else { return }
         frontBrightness = clamped
         pendingQueue.frontBrightness = clamped
-        scheduleDrain(immediate: false)
+        ensureDispatcherRunning(urgent: false)
     }
 
     func editFrontTemperature(_ kelvin: Int, immediate: Bool = false) {
@@ -155,7 +172,7 @@ final class LightBarViewModel {
         guard clamped != frontTemperature || immediate else { return }
         frontTemperature = clamped
         pendingQueue.frontTemperature = clamped
-        scheduleDrain(immediate: immediate)
+        ensureDispatcherRunning(urgent: immediate)
     }
 
     func editBackBrightness(_ value: Int) {
@@ -164,7 +181,7 @@ final class LightBarViewModel {
         guard clamped != backBrightness else { return }
         backBrightness = clamped
         pendingQueue.backBrightness = clamped
-        scheduleDrain(immediate: false)
+        ensureDispatcherRunning(urgent: false)
     }
 
     func editBackHueSaturation(hue: Double, saturation: Double) {
@@ -176,7 +193,7 @@ final class LightBarViewModel {
         let rgb = HSVColor(hue: Int(h.rounded()), saturation: Int(s.rounded())).rgb
         backHex = rgb.hexString
         pendingQueue.backRGB = rgb
-        scheduleDrain(immediate: false)
+        ensureDispatcherRunning(urgent: false)
     }
 
     func selectBackHex(_ rawHex: String, immediate: Bool = true) {
@@ -188,7 +205,7 @@ final class LightBarViewModel {
         }
         backSaturation = Double(hsv.saturation)
         pendingQueue.backRGB = rgb
-        scheduleDrain(immediate: immediate)
+        ensureDispatcherRunning(urgent: immediate)
     }
 
     func toggleLaunchAtLogin() {
@@ -229,7 +246,6 @@ final class LightBarViewModel {
                 connection = .connected(state.device)
                 lastError = nil
 
-                // Suspend completely (0% CPU) until kernel delivers a `props` push or socket close
                 for await event in stream {
                     if Task.isCancelled { return }
                     switch event {
@@ -238,7 +254,6 @@ final class LightBarViewModel {
                     case .disconnected(let reason):
                         connection = .offline(reason)
                         lastError = reason
-                        break
                     }
                     if case .disconnected = event {
                         break
@@ -257,96 +272,117 @@ final class LightBarViewModel {
         }
     }
 
-    private func sendImmediate(_ commands: [YeelightCommand]) {
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                for cmd in commands {
-                    try await self.client.send(cmd, timeout: 2.5)
-                }
-                self.lastCommandSentAt = self.clock.now
-                self.lastError = nil
-            } catch let err as YeelightError {
-                if case .deviceError = err {
-                    self.lastError = err.localizedDescription
-                } else {
-                    self.reconnect(forceDiscover: false)
-                }
-            } catch {
-                self.reconnect(forceDiscover: false)
-            }
-        }
-    }
+    // MARK: - Single Serialized Command Dispatcher (Power Priority + Throttled Sliders)
 
-    /// Leading-edge + trailing-edge throttle:
-    /// - First slider movement dispatches immediately (0 ms debounce!) when idle >= 150 ms.
-    /// - Continuous scrubbing coalesces updates and sends at most 1 command per 150 ms,
-    ///   staying well within Yeelight's 60 commands/min hardware quota.
-    private func scheduleDrain(immediate: Bool) {
-        if immediate {
-            drainTask?.cancel()
-            drainTask = Task { [weak self] in
-                await self?.drainPendingLoop(skipLeadingWait: true)
-            }
+    private func ensureDispatcherRunning(urgent: Bool) {
+        if dispatchTask != nil {
+            // Dispatcher is already looping and will pick up pendingFrontPower/pendingBackPower
+            // on the very next turn.
             return
         }
-        guard drainTask == nil else { return }
-        drainTask = Task { [weak self] in
-            await self?.drainPendingLoop(skipLeadingWait: false)
+        dispatchTask = Task { [weak self] in
+            await self?.runDispatchLoop(initialUrgent: urgent)
         }
     }
 
-    private func drainPendingLoop(skipLeadingWait: Bool) async {
-        defer { drainTask = nil }
-
-        if !skipLeadingWait, let lastSent = lastCommandSentAt {
-            let elapsed = lastSent.duration(to: clock.now)
-            if elapsed < minDragInterval {
-                let wait = minDragInterval - elapsed
-                try? await Task.sleep(for: wait)
-            }
-        }
+    private func runDispatchLoop(initialUrgent: Bool) async {
+        defer { dispatchTask = nil }
+        var urgent = initialUrgent
 
         while !Task.isCancelled {
             guard isConnected else {
                 pendingQueue.clear()
-                return
-            }
-            guard let nextCmd = pendingQueue.popNext(transition: Transition(durationMs: 120)) else {
-                return
-            }
-            do {
-                try await client.send(nextCmd, timeout: 2.5)
-                lastCommandSentAt = clock.now
-                lastError = nil
-            } catch let err as YeelightError {
-                if case .deviceError = err {
-                    // Firmware rejects bright/ct/rgb edits on an off zone; keep local UI preview.
-                    lastCommandSentAt = clock.now
-                } else {
-                    lastError = err.localizedDescription
-                    reconnect(forceDiscover: false)
-                    return
-                }
-            } catch {
-                reconnect(forceDiscover: false)
+                pendingFrontPower = nil
+                pendingBackPower = nil
                 return
             }
 
-            if !pendingQueue.isEmpty {
-                try? await Task.sleep(for: minDragInterval)
+            // 1. Power toggles always run FIRST, strictly in order, zero debounce!
+            if let power = pendingFrontPower {
+                let gen = frontPowerGeneration
+                pendingFrontPower = nil
+                inFlightFrontPowerGen = gen
+                let cmd = YeelightProtocol.setPower(zone: .front, power: power, transition: Transition(durationMs: 220))[0]
+                let ok = await executeWireCommand(cmd)
+                if inFlightFrontPowerGen == gen {
+                    inFlightFrontPowerGen = 0
+                }
+                if !ok { return }
+                urgent = false
+                continue
             }
+
+            if let power = pendingBackPower {
+                let gen = backPowerGeneration
+                pendingBackPower = nil
+                inFlightBackPowerGen = gen
+                let cmd = YeelightProtocol.setPower(zone: .back, power: power, transition: Transition(durationMs: 220))[0]
+                let ok = await executeWireCommand(cmd)
+                if inFlightBackPowerGen == gen {
+                    inFlightBackPowerGen = 0
+                }
+                if !ok { return }
+                urgent = false
+                continue
+            }
+
+            // 2. Slider / color updates use leading-edge + trailing-edge 150ms throttle
+            guard !pendingQueue.isEmpty else { return }
+
+            if !urgent, let lastSent = lastSliderSentAt {
+                let elapsed = lastSent.duration(to: clock.now)
+                if elapsed < minDragInterval {
+                    let remaining = minDragInterval - elapsed
+                    try? await Task.sleep(for: remaining)
+                    // If a power toggle arrived during sleep, loop around so power runs first!
+                    if pendingFrontPower != nil || pendingBackPower != nil { continue }
+                }
+            }
+
+            guard let nextCmd = pendingQueue.popNext(transition: Transition(durationMs: 120)) else {
+                return
+            }
+            let ok = await executeWireCommand(nextCmd)
+            lastSliderSentAt = clock.now
+            urgent = false
+            if !ok { return }
+        }
+    }
+
+    private func executeWireCommand(_ command: YeelightCommand) async -> Bool {
+        do {
+            try await client.send(command, timeout: 2.5)
+            lastError = nil
+            return true
+        } catch let err as YeelightError {
+            if case .deviceError = err {
+                // Firmware rejects bright/ct/rgb edits on an off zone; keep local preview without disconnecting
+                return true
+            }
+            lastError = err.localizedDescription
+            reconnect(forceDiscover: false)
+            return false
+        } catch {
+            reconnect(forceDiscover: false)
+            return false
         }
     }
 
     private func apply(state: LightBarState) {
-        if !isDraggingFront && pendingQueue.frontBrightness == nil && pendingQueue.frontTemperature == nil {
+        let frontPowerBusy = (pendingFrontPower != nil) || (inFlightFrontPowerGen != 0)
+        if !frontPowerBusy {
             frontOn = state.front.power.isOn
+        }
+        if !isDraggingFront && pendingQueue.frontBrightness == nil && pendingQueue.frontTemperature == nil {
             frontBrightness = state.front.brightness
             frontTemperature = state.front.temperature
         }
-        if !isDraggingBack && pendingQueue.backBrightness == nil && pendingQueue.backRGB == nil {
+
+        let backPowerBusy = (pendingBackPower != nil) || (inFlightBackPowerGen != 0)
+        if !backPowerBusy {
             backOn = state.back.power.isOn
+        }
+        if !isDraggingBack && pendingQueue.backBrightness == nil && pendingQueue.backRGB == nil {
             backBrightness = state.back.brightness
             backHex = state.back.color
             let hsv = state.back.rgbColor.hsv

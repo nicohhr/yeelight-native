@@ -267,6 +267,14 @@ struct YeelightCoreTests {
         let original = try await client.connectAndFetch(forceDiscover: false, timeout: 3.0)
         defer { Task { await client.disconnect() } }
 
+        // Ensure backlight is ON so bg_set_bright is accepted by lamp15 firmware
+        if original.back.power == .off {
+            try await client.send(
+                YeelightProtocol.setPower(zone: .back, power: .on, transition: .sudden)[0],
+                timeout: 3.0
+            )
+        }
+
         // Open a second independent TCP command (simulating CLI / external controller)
         // and verify our persistent kqueue YeelightLiveClient receives the hardware `props` push.
         let targetBright = original.back.brightness == 95 ? 85 : 95
@@ -294,6 +302,21 @@ struct YeelightCoreTests {
             YeelightProtocol.setBrightness(zone: .back, brightness: original.back.brightness, transition: .sudden),
             timeout: 3.0
         )
+
+        // Rapid front & back on/off toggle sequence to verify power state never drifts or bounces
+        let toggleSequence: [(LightZone, PowerState)] = [
+            (.front, .on), (.front, .off), (.front, .on), (.front, .off),
+            (.back, .on), (.back, .off), (.back, original.back.power),
+            (.front, original.front.power)
+        ]
+        for (zone, target) in toggleSequence {
+            let cmd = YeelightProtocol.setPower(zone: zone, power: target, transition: .sudden)[0]
+            try await client.send(cmd, timeout: 3.0)
+        }
+        let finalState = try await client.refreshStatus(timeout: 3.0)
+        #expect(finalState.front.power == original.front.power)
+        #expect(finalState.back.power == original.back.power)
+
         await client.disconnect()
     }
 

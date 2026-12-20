@@ -443,6 +443,50 @@ public actor YeelightLiveClient {
             throw YeelightError.connectionFailed("Not connected to light bar.")
         }
         _ = try await socket.send(command, timeout: timeout)
+        applySentCommandLocally(command)
+    }
+
+    /// Keep `currentState` synchronized with commands we just acknowledged so that a
+    /// subsequent partial `props` notification (e.g. only `bright`) cannot re-emit a stale
+    /// `main_power` or `bg_power` and flip the UI toggle backward.
+    private func applySentCommandLocally(_ command: YeelightCommand) {
+        guard var state = currentState else { return }
+        switch command.method {
+        case "set_power":
+            if case .string(let v)? = command.params.first {
+                state.front.power = (v == "on") ? .on : .off
+                state.aggregatePower = (state.front.power == .on || state.back.power == .on) ? .on : .off
+            }
+        case "bg_set_power":
+            if case .string(let v)? = command.params.first {
+                state.back.power = (v == "on") ? .on : .off
+                state.aggregatePower = (state.front.power == .on || state.back.power == .on) ? .on : .off
+            }
+        case "set_bright":
+            if case .int(let b)? = command.params.first {
+                state.front.brightness = max(1, min(100, b))
+            }
+        case "set_ct_abx":
+            if case .int(let k)? = command.params.first {
+                state.front.temperature = max(FrontLightState.minKelvin, min(FrontLightState.maxKelvin, k))
+            }
+        case "bg_set_bright":
+            if case .int(let b)? = command.params.first {
+                state.back.brightness = max(1, min(100, b))
+            }
+        case "bg_set_rgb":
+            if case .int(let packed)? = command.params.first {
+                let rgb = RGBColor(packed: packed)
+                state.back.rgb = rgb.packed
+                state.back.color = rgb.hexString
+                let hsv = rgb.hsv
+                state.back.hue = hsv.hue
+                state.back.saturation = hsv.saturation
+            }
+        default:
+            break
+        }
+        currentState = state
     }
 
     public func refreshStatus(timeout: TimeInterval = 2.5) async throws -> LightBarState {

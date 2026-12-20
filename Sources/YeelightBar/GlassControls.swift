@@ -1,40 +1,5 @@
 import SwiftUI
 
-// MARK: - Native macOS Grouped Section Card
-
-/// Subtle native macOS popover section container (matches Control Center / system menu bar popovers
-/// without stacking heavy custom glass over the system popover's own Liquid Glass / vibrancy).
-struct NativeSectionCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    private let cornerRadius: CGFloat
-    private let content: Content
-
-    init(cornerRadius: CGFloat = 12, @ViewBuilder content: () -> Content) {
-        self.cornerRadius = cornerRadius
-        self.content = content()
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                shape.fill(
-                    colorScheme == .dark
-                        ? Color.white.opacity(0.06)
-                        : Color.black.opacity(0.04)
-                )
-            )
-            .overlay(
-                shape.strokeBorder(
-                    Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.35 : 0.25),
-                    lineWidth: 0.5
-                )
-            )
-    }
-}
-
 // MARK: - Spinning Refresh Icon
 
 struct SpinningRefreshIcon: View {
@@ -43,7 +8,7 @@ struct SpinningRefreshIcon: View {
 
     var body: some View {
         Image(systemName: "arrow.clockwise")
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 12, weight: .medium))
             .rotationEffect(.degrees(angle))
             .onAppear { updateSpin(isSpinning) }
             .onChange(of: isSpinning) { _, spinning in updateSpin(spinning) }
@@ -63,13 +28,57 @@ struct SpinningRefreshIcon: View {
     }
 }
 
-// MARK: - Kelvin Spectrum Bar + Preset Ticks (pairs with native macOS Slider)
+// MARK: - Native Control Center Hover Row (matches macOS Sound/Wi-Fi footer items)
+
+struct NativeMenuRow: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+    var checked: Bool? = nil
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.88))
+                Spacer()
+                if let checked, checked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.60) : Color.black.opacity(0.55))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        isHovered
+                            ? (colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
+                            : Color.clear
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Kelvin Spectrum Bar + Preset Pills (pairs with native macOS regular Slider)
 
 struct KelvinPresetRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
 
     let currentKelvin: Int
     let onSelect: (Int) -> Void
+
+    @State private var hoveredKelvin: Int?
 
     private static let kelvinGradient = LinearGradient(
         stops: [
@@ -102,46 +111,50 @@ struct KelvinPresetRow: View {
             HStack(spacing: 6) {
                 ForEach(Self.stops, id: \.kelvin) { stop in
                     let selected = abs(currentKelvin - stop.kelvin) <= 50
-                    presetButton(stop: stop, selected: selected)
+                    let hovered = hoveredKelvin == stop.kelvin
+                    Button {
+                        guard isEnabled else { return }
+                        onSelect(stop.kelvin)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(stop.title)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.88))
+                            Text("\(String(stop.kelvin))K")
+                                .font(.system(size: 10))
+                                .monospacedDigit()
+                                .foregroundStyle(
+                                    colorScheme == .dark
+                                        ? Color.white.opacity(selected ? 0.78 : 0.54)
+                                        : Color.black.opacity(selected ? 0.72 : 0.50)
+                                )
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(pillFill(selected: selected, hovered: hovered))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .onHover { over in
+                        hoveredKelvin = over ? stop.kelvin : (hoveredKelvin == stop.kelvin ? nil : hoveredKelvin)
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func presetButton(stop: Stop, selected: Bool) -> some View {
-        let label = HStack(spacing: 3) {
-            Text(stop.title)
-                .font(.system(size: 11, weight: selected ? .semibold : .regular))
-            Text("\(String(stop.kelvin))K")
-                .font(.system(size: 10))
-                .monospacedDigit()
-                .opacity(selected ? 0.85 : 0.65)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 2)
-
+    private func pillFill(selected: Bool, hovered: Bool) -> Color {
         if selected {
-            Button {
-                guard isEnabled else { return }
-                onSelect(stop.kelvin)
-            } label: {
-                label
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .focusEffectDisabled()
-        } else {
-            Button {
-                guard isEnabled else { return }
-                onSelect(stop.kelvin)
-            } label: {
-                label
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .focusEffectDisabled()
+            return colorScheme == .dark ? Color.white.opacity(0.20) : Color.black.opacity(0.12)
         }
+        if hovered {
+            return colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
     }
 }
 
@@ -170,7 +183,7 @@ struct HueSaturationField: View {
     ]
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         GeometryReader { geo in
             let w = max(1, geo.size.width)
@@ -224,7 +237,7 @@ struct HueSaturationField: View {
                     }
             )
         }
-        .frame(height: 92)
+        .frame(height: 88)
     }
 
     private var reticle: some View {
