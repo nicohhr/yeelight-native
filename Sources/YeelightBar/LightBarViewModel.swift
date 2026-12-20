@@ -27,7 +27,7 @@ final class LightBarViewModel {
     // Interaction state
     var isDraggingFront: Bool = false
     var isDraggingBack: Bool = false
-    var isColorExpanded: Bool = true
+    var isColorExpanded: Bool = false
     var launchAtLogin: Bool = false
 
     private let client = YeelightLiveClient()

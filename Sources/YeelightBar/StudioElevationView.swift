@@ -86,52 +86,8 @@ struct StudioElevationView: View {
                         .help("Click to toggle desk light")
                 }
             }
-
-            // Live tabular readouts (top-right Ambient, bottom-right Desk)
-            VStack {
-                HStack {
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("AMBIENT")
-                            .font(.system(size: 9, weight: .semibold))
-                            .tracking(0.8)
-                            .foregroundStyle(.white.opacity(0.45))
-                        HStack(spacing: 6) {
-                            Text(connected ? "\(backBrightness)%" : "—")
-                                .foregroundStyle(.white.opacity(connected && backOn ? 0.92 : 0.42))
-                            Text(connected ? backHex.uppercased() : "")
-                                .foregroundStyle(.white.opacity(connected && backOn ? 0.62 : 0.36))
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .monospacedDigit()
-                    }
-                    .padding(.top, 9)
-                    .padding(.trailing, 11)
-                }
-                Spacer()
-                HStack {
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("DESK")
-                            .font(.system(size: 9, weight: .semibold))
-                            .tracking(0.8)
-                            .foregroundStyle(.white.opacity(0.45))
-                        HStack(spacing: 6) {
-                            Text(connected ? "\(frontBrightness)%" : "—")
-                                .foregroundStyle(.white.opacity(connected && frontOn ? 0.92 : 0.42))
-                            Text(connected ? "\(String(frontTemperature)) K" : "")
-                                .foregroundStyle(.white.opacity(connected && frontOn ? 0.62 : 0.36))
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .monospacedDigit()
-                    }
-                    .padding(.bottom, 7)
-                    .padding(.trailing, 11)
-                }
-            }
-            .allowsHitTesting(false)
         }
-        .frame(width: 308, height: 168)
+        .frame(width: 308, height: 158)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)

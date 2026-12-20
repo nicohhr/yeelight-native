@@ -29,6 +29,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var statusItem: NSStatusItem?
     private var panel: LiquidGlassPanel?
     private var hostingView: NSHostingView<PopoverContentView>?
+    private var glassContainerView: NSView?
     private var vm: LightBarViewModel?
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -39,7 +40,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let outputPath = args[idx + 1]
             let isLight = args.contains("--light")
             let deskOn = !args.contains("--desk-off")
-            renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn)
+            let expandColor = args.contains("--expand-color")
+            renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn, expandColor: expandColor)
             NSApplication.shared.terminate(nil)
             return
         }
@@ -91,13 +93,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         p.isReleasedWhenClosed = false
         p.delegate = self
 
-        // Native macOS 26/27 Liquid Glass surface (`NSGlassEffectView`), matching Apple's Sound / Control Center panels
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 22
             glass.style = .regular
             glass.contentView = host
             p.contentView = glass
+            self.glassContainerView = glass
         } else {
             let vfx = NSVisualEffectView()
             vfx.material = .popover
@@ -114,9 +116,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 host.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
             ])
             p.contentView = vfx
+            self.glassContainerView = vfx
         }
 
         self.panel = p
+        syncPanelAppearance()
+    }
+
+    private func syncPanelAppearance() {
+        let isDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        panel?.appearance = appearance
+        hostingView?.appearance = appearance
+        glassContainerView?.appearance = appearance
+        if #available(macOS 26.0, *), let glass = glassContainerView as? NSGlassEffectView {
+            // Match macOS 27's dark translucent Sound / Control Center panel in Dark Mode
+            glass.tintColor = isDark ? NSColor(white: 0.14, alpha: 0.56) : nil
+        }
     }
 
     private func observeMenuBarIcon() {
@@ -147,6 +163,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func openPanel() {
         guard let panel, let button = statusItem?.button, let buttonWindow = button.window else { return }
+        syncPanelAppearance()
         let frame = computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
         panel.setFrame(frame, display: true)
         panel.alphaValue = 0
@@ -173,7 +190,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func relayoutPanel(animated: Bool) {
         guard let panel, panel.isVisible, let button = statusItem?.button, let buttonWindow = button.window else { return }
-        // Defer one runloop tick so SwiftUI finishes updating intrinsic height
         DispatchQueue.main.async { [weak self] in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             let target = self.computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
@@ -190,7 +206,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func computePanelFrame(anchorButton: NSStatusBarButton, anchorWindow: NSWindow) -> NSRect {
-        let size = hostingView?.fittingSize ?? NSSize(width: 332, height: 540)
+        let size = hostingView?.fittingSize ?? NSSize(width: 336, height: 420)
         let buttonInWindow = anchorButton.convert(anchorButton.bounds, to: nil)
         let buttonOnScreen = anchorWindow.convertToScreen(buttonInWindow)
         let screenFrame = anchorWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -214,7 +230,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let panel = self.panel, panel.isVisible else { return event }
-            if event.type == .keyDown && event.keyCode == 53 { // Escape
+            if event.type == .keyDown && event.keyCode == 53 {
                 self.closePanel()
                 return nil
             }
@@ -239,15 +255,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        // Keep clean transient dismissal when switching apps
-        if panel?.isVisible == true {
+        // Keep panel open while its own native AppKit Menu is tracking, close when switching apps
+        if panel?.isVisible == true && NSApp.isActive == false {
             closePanel()
         }
     }
 
     // MARK: - Visual Verification Snapshot
 
-    private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool) {
+    private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool) {
         let previewVM = LightBarViewModel(autoConnect: false)
         previewVM.connection = .connected(
             YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38")
@@ -257,6 +273,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         previewVM.frontTemperature = 4000
         previewVM.backOn = true
         previewVM.backBrightness = 72
+        previewVM.isColorExpanded = expandColor
         previewVM.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
 
         let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
@@ -281,6 +298,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             glass.appearance = appearance
             glass.cornerRadius = 22
             glass.style = .regular
+            glass.tintColor = isLight ? nil : NSColor(white: 0.14, alpha: 0.56)
             glass.contentView = host
             glassContainer = glass
         } else {
@@ -316,7 +334,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 }
 
-// MARK: - Native Flat Liquid Glass Content (matches Apple macOS 27 Sound / Control Center layout)
+// MARK: - Minimal, Single-Source-of-Truth Liquid Glass Panel Content
 
 private struct PopoverContentView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -324,7 +342,7 @@ private struct PopoverContentView: View {
     let onHeightChange: () -> Void
 
     @State private var hexDraft: String = ""
-    @State private var isRefreshHovered = false
+    @State private var isOptionsHovered = false
     @State private var isColorHeaderHovered = false
     @FocusState private var isHexFocused: Bool
 
@@ -354,15 +372,9 @@ private struct PopoverContentView: View {
                 .padding(.vertical, 1)
 
             ambientSection
-
-            Divider()
-                .padding(.vertical, 1)
-
-            footerMenuSection
         }
         .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.vertical, 13)
         .frame(width: 336)
         .fixedSize(horizontal: true, vertical: true)
         .onAppear {
@@ -383,7 +395,7 @@ private struct PopoverContentView: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Header (Title + Single Centralized Options Menu)
 
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -399,31 +411,51 @@ private struct PopoverContentView: View {
 
             Spacer()
 
-            Button {
-                vm.reconnect(forceDiscover: !vm.isConnected)
-            } label: {
-                SpinningRefreshIcon(isSpinning: vm.isSearching)
-                    .foregroundStyle(secondaryInk)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        Circle()
-                            .fill(
-                                isRefreshHovered
-                                    ? (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))
-                                    : Color.clear
-                            )
+            ZStack {
+                Circle()
+                    .fill(
+                        isOptionsHovered
+                            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                            : Color.clear
                     )
-                    .contentShape(Circle())
+                    .frame(width: 26, height: 26)
+
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(secondaryInk)
+
+                Menu {
+                    Button("Rediscover Light Bar") {
+                        vm.reconnect(forceDiscover: true)
+                    }
+                    Toggle(
+                        "Launch at Login",
+                        isOn: Binding(
+                            get: { vm.launchAtLogin },
+                            set: { _ in vm.toggleLaunchAtLogin() }
+                        )
+                    )
+                    Divider()
+                    Button("Quit YeelightBar") {
+                        NSApplication.shared.terminate(nil)
+                    }
+                } label: {
+                    Color.clear
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 26, height: 26)
+                .focusEffectDisabled()
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .onHover { isRefreshHovered = $0 }
-            .help("Refresh connection")
+            .onHover { isOptionsHovered = $0 }
+            .help("Options")
         }
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Physical Light Bar Hero
+    // MARK: - Pure Physical Light Bar Hero (Zero Text Duplication)
 
     private var heroSection: some View {
         StudioElevationView(
@@ -442,23 +474,18 @@ private struct PopoverContentView: View {
         )
     }
 
-    // MARK: - Desk Section (Flat directly on Liquid Glass, native regular macOS 27 Sliders)
+    // MARK: - Desk Section (Each Metric Shown Once)
 
     private var deskSection: some View {
         let controlsOpacity: Double = !vm.isConnected ? 0.38 : (vm.frontOn ? 1.0 : 0.48)
 
         return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack {
                 Text("Desk")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(secondaryInk)
 
                 Spacer()
-
-                Text(vm.frontSummary)
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(secondaryInk)
 
                 Toggle(
                     "Desk light",
@@ -536,23 +563,18 @@ private struct PopoverContentView: View {
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Ambient Section (Flat directly on Liquid Glass)
+    // MARK: - Ambient Section (Color Collapsed by Default, Zero Duplication)
 
     private var ambientSection: some View {
         let controlsOpacity: Double = !vm.isConnected ? 0.38 : (vm.backOn ? 1.0 : 0.48)
 
         return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack {
                 Text("Ambient")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(secondaryInk)
 
                 Spacer()
-
-                Text(vm.backSummary)
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(secondaryInk)
 
                 Toggle(
                     "Ambient light",
@@ -591,7 +613,6 @@ private struct PopoverContentView: View {
                         .frame(width: Self.readoutWidth, alignment: .trailing)
                 }
 
-                // Right-aligned chevron disclosure matching macOS Sound popover's AirPods disclosure row
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         vm.isColorExpanded.toggle()
@@ -609,6 +630,11 @@ private struct PopoverContentView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(primaryInk)
                         Spacer()
+                        if !vm.isColorExpanded {
+                            Text(vm.backHex)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(secondaryInk)
+                        }
                         Image(systemName: "chevron.down")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(secondaryInk)
@@ -662,23 +688,6 @@ private struct PopoverContentView: View {
             .animation(.easeInOut(duration: 0.15), value: controlsOpacity)
         }
         .padding(.horizontal, 2)
-    }
-
-    // MARK: - Footer Menu Rows (matches Apple Sound Settings... footer)
-
-    private var footerMenuSection: some View {
-        VStack(spacing: 1) {
-            NativeMenuRow(title: "Launch at Login", checked: vm.launchAtLogin) {
-                vm.toggleLaunchAtLogin()
-            }
-            NativeMenuRow(title: "Rediscover Light Bar") {
-                vm.reconnect(forceDiscover: true)
-            }
-            NativeMenuRow(title: "Quit YeelightBar") {
-                NSApplication.shared.terminate(nil)
-            }
-        }
-        .padding(.horizontal, -6)
     }
 
     // MARK: - Swatches & Hex Input

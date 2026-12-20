@@ -1,75 +1,6 @@
 import SwiftUI
 
-// MARK: - Spinning Refresh Icon
-
-struct SpinningRefreshIcon: View {
-    let isSpinning: Bool
-    @State private var angle: Double = 0
-
-    var body: some View {
-        Image(systemName: "arrow.clockwise")
-            .font(.system(size: 12, weight: .medium))
-            .rotationEffect(.degrees(angle))
-            .onAppear { updateSpin(isSpinning) }
-            .onChange(of: isSpinning) { _, spinning in updateSpin(spinning) }
-    }
-
-    private func updateSpin(_ spinning: Bool) {
-        if spinning {
-            angle = 0
-            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
-                angle = 360
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                angle = 0
-            }
-        }
-    }
-}
-
-// MARK: - Native Control Center Hover Row (matches macOS Sound/Wi-Fi footer items)
-
-struct NativeMenuRow: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let title: String
-    var checked: Bool? = nil
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.88))
-                Spacer()
-                if let checked, checked {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.60) : Color.black.opacity(0.55))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        isHovered
-                            ? (colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
-                            : Color.clear
-                    )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { isHovered = $0 }
-    }
-}
-
-// MARK: - Kelvin Spectrum Bar + Preset Pills (pairs with native macOS regular Slider)
+// MARK: - Kelvin Spectrum Bar + Simple Preset Pills (Warm / Neutral / Cool)
 
 struct KelvinPresetRow: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -116,29 +47,20 @@ struct KelvinPresetRow: View {
                         guard isEnabled else { return }
                         onSelect(stop.kelvin)
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(stop.title)
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.88))
-                            Text("\(String(stop.kelvin))K")
-                                .font(.system(size: 10))
-                                .monospacedDigit()
-                                .foregroundStyle(
-                                    colorScheme == .dark
-                                        ? Color.white.opacity(selected ? 0.78 : 0.54)
-                                        : Color.black.opacity(selected ? 0.72 : 0.50)
-                                )
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(pillFill(selected: selected, hovered: hovered))
-                        )
-                        .contentShape(Capsule())
+                        Text(stop.title)
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.88))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(pillFill(selected: selected, hovered: hovered))
+                            )
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
+                    .help("\(String(stop.kelvin)) K")
                     .onHover { over in
                         hoveredKelvin = over ? stop.kelvin : (hoveredKelvin == stop.kelvin ? nil : hoveredKelvin)
                     }
