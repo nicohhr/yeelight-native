@@ -1,34 +1,27 @@
 import AppKit
+import Observation
 import SwiftUI
 import YeelightCore
 
 @main
-struct YeelightBarApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var vm = LightBarViewModel(autoConnect: !CommandLine.arguments.contains("--render-snapshot"))
-
-    var body: some Scene {
-        MenuBarExtra {
-            PopoverContentView(vm: vm)
-        } label: {
-            Image(
-                nsImage: MenuBarIconRenderer.render(
-                    connected: vm.isConnected,
-                    frontOn: vm.frontOn,
-                    backOn: vm.backOn,
-                    backRGB: vm.backRGB
-                )
-            )
-        }
-        .menuBarExtraStyle(.window)
+struct YeelightBarMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.accessory)
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var vm: LightBarViewModel?
+    private var eventMonitor: Any?
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
         if let idx = args.firstIndex(of: "--render-snapshot"), idx + 1 < args.count {
             let outputPath = args[idx + 1]
@@ -36,28 +29,128 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             let deskOn = !args.contains("--desk-off")
             renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn)
             NSApplication.shared.terminate(nil)
+            return
+        }
+
+        let viewModel = LightBarViewModel(autoConnect: true)
+        self.vm = viewModel
+
+        // Native AppKit NSStatusItem + NSPopover guarantees genuine macOS rounded corners,
+        // native Liquid Glass / vibrancy popover chrome, smooth dynamic sizing, and zero focus-ring bugs.
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.imagePosition = .imageOnly
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "Yeelight Bar Pro"
+        }
+        self.statusItem = item
+
+        let hostingController = NSHostingController(rootView: PopoverContentView(vm: viewModel))
+        hostingController.sizingOptions = [.preferredContentSize]
+
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.animates = true
+        pop.contentViewController = hostingController
+        pop.delegate = self
+        self.popover = pop
+
+        observeMenuBarIcon()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
         }
     }
 
+    private func observeMenuBarIcon() {
+        guard let vm else { return }
+        withObservationTracking {
+            let icon = MenuBarIconRenderer.render(
+                connected: vm.isConnected,
+                frontOn: vm.frontOn,
+                backOn: vm.backOn,
+                backRGB: vm.backRGB
+            )
+            statusItem?.button?.image = icon
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.observeMenuBarIcon()
+            }
+        }
+    }
+
+    @objc private func togglePopover(_ sender: AnyObject?) {
+        guard let popover, let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // Make popover key without forcing a focus ring onto the top-right refresh button
+        popover.contentViewController?.view.window?.makeKey()
+        popover.contentViewController?.view.window?.makeFirstResponder(nil)
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                if let pop = self?.popover, pop.isShown {
+                    pop.performClose(nil)
+                }
+            }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+    }
+
+    // MARK: - Visual Verification Snapshot
+
     private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool) {
-        let vm = LightBarViewModel(autoConnect: false)
-        vm.connection = .connected(YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38"))
-        vm.frontOn = deskOn
-        vm.frontBrightness = 80
-        vm.frontTemperature = 4000
-        vm.backOn = true
-        vm.backBrightness = 72
-        vm.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
+        let previewVM = LightBarViewModel(autoConnect: false)
+        previewVM.connection = .connected(
+            YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38")
+        )
+        previewVM.frontOn = deskOn
+        previewVM.frontBrightness = 80
+        previewVM.frontTemperature = 4000
+        previewVM.backOn = true
+        previewVM.backBrightness = 72
+        previewVM.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
 
         let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
-        let rootView = PopoverContentView(vm: vm)
+        let popoverContent = PopoverContentView(vm: previewVM)
             .environment(\.colorScheme, isLight ? .light : .dark)
-            .background(isLight ? Color(white: 0.94) : Color(red: 0.14, green: 0.145, blue: 0.17))
 
-        let hosting = NSHostingView(rootView: rootView)
+        let framed = ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isLight ? Color(white: 0.96) : Color(red: 0.145, green: 0.148, blue: 0.165))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16),
+                            lineWidth: 0.75
+                        )
+                )
+                .shadow(color: .black.opacity(isLight ? 0.18 : 0.45), radius: 18, x: 0, y: 8)
+            popoverContent
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .padding(24)
+        .background(isLight ? Color(white: 0.88) : Color(red: 0.08, green: 0.085, blue: 0.11))
+
+        let hosting = NSHostingView(rootView: framed)
         hosting.appearance = appearance
-        let fitting = hosting.fittingSize
-        let size = NSSize(width: max(340, fitting.width), height: fitting.height)
+        let size = hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: size)
 
         let window = NSWindow(
@@ -79,38 +172,31 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// MARK: - Popover Content
+// MARK: - Native Popover Content
 
 private struct PopoverContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var vm: LightBarViewModel
 
-    @State private var isMenuHovered = false
-    @State private var isColorHeaderHovered = false
     @State private var hexDraft: String = ""
     @FocusState private var isHexFocused: Bool
 
     private static let leadingIconWidth: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
-    private static let readoutWidth: CGFloat = 50
-
-    private static let kelvinGradient = Gradient(stops: [
-        .init(color: Color(red: 255.0 / 255.0, green: 202.0 / 255.0, blue: 135.0 / 255.0), location: 0.0), // #ffca87
-        .init(color: Color(red: 255.0 / 255.0, green: 241.0 / 255.0, blue: 220.0 / 255.0), location: 0.5), // #fff1dc
-        .init(color: Color(red: 209.0 / 255.0, green: 232.0 / 255.0, blue: 255.0 / 255.0), location: 1.0)  // #d1e8ff
-    ])
+    private static let readoutWidth: CGFloat = 46
 
     var body: some View {
-        VStack(spacing: 10) {
+        // Zero custom outer background: native NSPopover provides macOS rounded corners,
+        // Liquid Glass / vibrancy chrome, and dynamic shadow natively.
+        VStack(spacing: 12) {
             headerSection
             heroSection
-            deskCard
-            ambientCard
+            deskSection
+            ambientSection
         }
-        .padding(12)
-        .frame(width: 340)
+        .padding(14)
+        .frame(width: 336)
         .fixedSize(horizontal: true, vertical: true)
-        .background(.ultraThinMaterial)
         .onAppear {
             hexDraft = vm.backHex
         }
@@ -133,9 +219,8 @@ private struct PopoverContentView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Yeelight Bar Pro")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
                 Text(vm.deviceSubtitle)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -143,45 +228,58 @@ private struct PopoverContentView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                GlassCircleButton {
+                Button {
                     vm.reconnect(forceDiscover: !vm.isConnected)
                 } label: {
                     SpinningRefreshIcon(isSpinning: vm.isSearching)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            Circle()
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+                        )
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help("Refresh connection")
 
-                ZStack {
-                    GlassCircleLabel(isHovered: isMenuHovered) {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
+                Menu {
+                    Button("Rediscover") {
+                        vm.reconnect(forceDiscover: true)
                     }
-                    Menu {
-                        Button("Rediscover") {
-                            vm.reconnect(forceDiscover: true)
-                        }
-                        Toggle(
-                            "Launch at Login",
-                            isOn: Binding(
-                                get: { vm.launchAtLogin },
-                                set: { _ in vm.toggleLaunchAtLogin() }
-                            )
+                    Toggle(
+                        "Launch at Login",
+                        isOn: Binding(
+                            get: { vm.launchAtLogin },
+                            set: { _ in vm.toggleLaunchAtLogin() }
                         )
-                        Divider()
-                        Button("Quit YeelightBar") {
-                            NSApplication.shared.terminate(nil)
-                        }
-                    } label: {
-                        Color.clear
-                            .frame(width: 26, height: 26)
-                            .contentShape(Circle())
+                    )
+                    Divider()
+                    Button("Quit YeelightBar") {
+                        NSApplication.shared.terminate(nil)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(width: 26, height: 26)
-                    .focusEffectDisabled()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 16, height: 16)
                 }
-                .onHover { isMenuHovered = $0 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+                )
+                .fixedSize()
+                .focusEffectDisabled()
                 .help("Options")
             }
         }
@@ -207,28 +305,26 @@ private struct PopoverContentView: View {
         )
     }
 
-    // MARK: - Desk Card
+    // MARK: - Desk Section (Native macOS Slider + Switch)
 
-    private var deskCard: some View {
-        let controlsOpacity: Double = !vm.isConnected ? 0.4 : (vm.frontOn ? 1.0 : 0.5)
+    private var deskSection: some View {
+        let controlsOpacity: Double = !vm.isConnected ? 0.4 : (vm.frontOn ? 1.0 : 0.52)
 
-        return GlassCard(cornerRadius: 14) {
-            VStack(spacing: 9) {
-                // Header
+        return NativeSectionCard {
+            VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Text("Desk")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 13, weight: .semibold))
 
                     Spacer()
 
                     Text(vm.frontSummary)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
 
                     Toggle(
-                        "",
+                        "Desk light",
                         isOn: Binding(
                             get: { vm.frontOn },
                             set: { vm.setFrontPower($0) }
@@ -240,92 +336,90 @@ private struct PopoverContentView: View {
                     .disabled(!vm.isConnected)
                 }
 
-                // Sliders + Kelvin Ticks
-                VStack(spacing: 7) {
-                    // Brightness Row
+                VStack(spacing: 8) {
                     HStack(spacing: Self.rowSpacing) {
                         Image(systemName: "sun.max")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .frame(width: Self.leadingIconWidth)
 
-                        GlassSlider(
-                            value: Double(vm.frontBrightness),
+                        Slider(
+                            value: Binding(
+                                get: { Double(vm.frontBrightness) },
+                                set: { vm.editFrontBrightness(Int($0.rounded())) }
+                            ),
                             in: Double(FrontLightState.minBrightness)...Double(FrontLightState.maxBrightness),
-                            step: 1,
-                            trackStyle: .filled(vm.frontColor),
-                            onEditingChanged: { vm.isDraggingFront = $0 },
-                            onChange: { vm.editFrontBrightness(Int($0.rounded())) }
+                            onEditingChanged: { vm.isDraggingFront = $0 }
                         )
+                        .tint(vm.frontColor)
+                        .controlSize(.small)
 
                         Text("\(vm.frontBrightness)%")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11.5))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .frame(width: Self.readoutWidth, alignment: .trailing)
                     }
 
-                    // Temperature Row + Aligned Kelvin Ticks
-                    VStack(spacing: 3) {
-                        HStack(spacing: Self.rowSpacing) {
-                            Image(systemName: "thermometer.medium")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: Self.leadingIconWidth)
+                    HStack(spacing: Self.rowSpacing) {
+                        Image(systemName: "thermometer.medium")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.leadingIconWidth)
 
-                            GlassSlider(
-                                value: Double(vm.frontTemperature),
-                                in: Double(FrontLightState.minKelvin)...Double(FrontLightState.maxKelvin),
-                                step: 100,
-                                trackStyle: .gradient(Self.kelvinGradient),
-                                onEditingChanged: { vm.isDraggingFront = $0 },
-                                onChange: { vm.editFrontTemperature(Int($0.rounded()), immediate: false) }
-                            )
+                        Slider(
+                            value: Binding(
+                                get: { Double(vm.frontTemperature) },
+                                set: {
+                                    let snapped = Int(($0 / 100.0).rounded()) * 100
+                                    vm.editFrontTemperature(snapped, immediate: false)
+                                }
+                            ),
+                            in: Double(FrontLightState.minKelvin)...Double(FrontLightState.maxKelvin),
+                            onEditingChanged: { vm.isDraggingFront = $0 }
+                        )
+                        .tint(vm.frontColor)
+                        .controlSize(.small)
 
-                            Text("\(String(vm.frontTemperature)) K")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: Self.readoutWidth, alignment: .trailing)
-                        }
+                        Text("\(String(vm.frontTemperature)) K")
+                            .font(.system(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.readoutWidth, alignment: .trailing)
+                    }
 
-                        KelvinTickRow(currentKelvin: vm.frontTemperature) { kelvin in
-                            vm.editFrontTemperature(kelvin, immediate: true)
-                        }
-                        .padding(.leading, Self.leadingIconWidth + Self.rowSpacing)
-                        .padding(.trailing, Self.readoutWidth + Self.rowSpacing)
+                    KelvinPresetRow(currentKelvin: vm.frontTemperature) { kelvin in
+                        vm.editFrontTemperature(kelvin, immediate: true)
                     }
                 }
                 .compositingGroup()
                 .opacity(controlsOpacity)
                 .disabled(!vm.isConnected)
-                .animation(.easeInOut(duration: 0.16), value: controlsOpacity)
+                .animation(.easeInOut(duration: 0.15), value: controlsOpacity)
             }
         }
     }
 
-    // MARK: - Ambient Card
+    // MARK: - Ambient Section (Native macOS Slider + Switch + DisclosureGroup)
 
-    private var ambientCard: some View {
-        let controlsOpacity: Double = !vm.isConnected ? 0.4 : (vm.backOn ? 1.0 : 0.5)
+    private var ambientSection: some View {
+        let controlsOpacity: Double = !vm.isConnected ? 0.4 : (vm.backOn ? 1.0 : 0.52)
 
-        return GlassCard(cornerRadius: 14) {
-            VStack(spacing: 9) {
-                // Header
+        return NativeSectionCard {
+            VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Text("Ambient")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 13, weight: .semibold))
 
                     Spacer()
 
                     Text(vm.backSummary)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
 
                     Toggle(
-                        "",
+                        "Ambient light",
                         isOn: Binding(
                             get: { vm.backOn },
                             set: { vm.setBackPower($0) }
@@ -337,115 +431,83 @@ private struct PopoverContentView: View {
                     .disabled(!vm.isConnected)
                 }
 
-                // Brightness Row
-                HStack(spacing: Self.rowSpacing) {
-                    Image(systemName: "sun.max")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: Self.leadingIconWidth)
+                VStack(spacing: 8) {
+                    HStack(spacing: Self.rowSpacing) {
+                        Image(systemName: "sun.max")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.leadingIconWidth)
 
-                    GlassSlider(
-                        value: Double(vm.backBrightness),
-                        in: 1...100,
-                        step: 1,
-                        trackStyle: .filled(vm.backColor),
-                        onEditingChanged: { vm.isDraggingBack = $0 },
-                        onChange: { vm.editBackBrightness(Int($0.rounded())) }
-                    )
+                        Slider(
+                            value: Binding(
+                                get: { Double(vm.backBrightness) },
+                                set: { vm.editBackBrightness(Int($0.rounded())) }
+                            ),
+                            in: 1...100,
+                            onEditingChanged: { vm.isDraggingBack = $0 }
+                        )
+                        .tint(vm.backColor)
+                        .controlSize(.small)
 
-                    Text("\(vm.backBrightness)%")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: Self.readoutWidth, alignment: .trailing)
+                        Text("\(vm.backBrightness)%")
+                            .font(.system(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.readoutWidth, alignment: .trailing)
+                    }
+
+                    DisclosureGroup(isExpanded: $vm.isColorExpanded) {
+                        VStack(spacing: 8) {
+                            HueSaturationField(
+                                hue: vm.backHue,
+                                saturation: vm.backSaturation,
+                                currentColor: vm.backColor,
+                                onEditingChanged: { vm.isDraggingBack = $0 },
+                                onChange: { hue, sat in
+                                    vm.editBackHueSaturation(hue: hue, saturation: sat)
+                                }
+                            )
+                            .padding(.top, 6)
+
+                            HStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    ForEach(ColorMath.ambientSwatches, id: \.self) { hex in
+                                        swatchButton(hex: hex)
+                                    }
+                                }
+
+                                Spacer(minLength: 4)
+
+                                hexTextField
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(vm.backColor)
+                                .frame(width: 11, height: 11)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            Color(nsColor: .separatorColor).opacity(0.6),
+                                            lineWidth: 0.5
+                                        )
+                                )
+                            Text("Color")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                    }
+                    .focusEffectDisabled()
                 }
                 .compositingGroup()
                 .opacity(controlsOpacity)
                 .disabled(!vm.isConnected)
-                .animation(.easeInOut(duration: 0.16), value: controlsOpacity)
-
-                // Collapsible Color Disclosure Button
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                        vm.isColorExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(vm.backColor)
-                            .frame(width: 12, height: 12)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(
-                                        colorScheme == .dark
-                                            ? Color.white.opacity(0.32)
-                                            : Color.black.opacity(0.18),
-                                        lineWidth: 0.75
-                                    )
-                            )
-
-                        Text("Color")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(vm.isColorExpanded ? 90 : 0))
-                    }
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(
-                                isColorHeaderHovered
-                                    ? (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-                                    : Color.clear
-                            )
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .onHover { isColorHeaderHovered = $0 }
-                .opacity(controlsOpacity)
-
-                // Collapsible Color Picker + Swatches + Hex Field
-                if vm.isColorExpanded {
-                    VStack(spacing: 9) {
-                        HueSaturationField(
-                            hue: vm.backHue,
-                            saturation: vm.backSaturation,
-                            currentColor: vm.backColor,
-                            onEditingChanged: { vm.isDraggingBack = $0 },
-                            onChange: { hue, sat in
-                                vm.editBackHueSaturation(hue: hue, saturation: sat)
-                            }
-                        )
-
-                        HStack(spacing: 8) {
-                            HStack(spacing: 7) {
-                                ForEach(ColorMath.ambientSwatches, id: \.self) { hex in
-                                    swatchButton(hex: hex)
-                                }
-                            }
-
-                            Spacer(minLength: 4)
-
-                            hexTextField
-                        }
-                    }
-                    .opacity(controlsOpacity)
-                    .disabled(!vm.isConnected)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                .animation(.easeInOut(duration: 0.15), value: controlsOpacity)
             }
         }
     }
 
-    // MARK: - Swatches & Hex Input
+    // MARK: - Swatches & Native Hex Input
 
     private func swatchButton(hex: String) -> some View {
         let isSelected = vm.backHex.caseInsensitiveCompare(hex) == .orderedSame
@@ -465,7 +527,7 @@ private struct PopoverContentView: View {
                                 colorScheme == .dark
                                     ? Color.white.opacity(0.24)
                                     : Color.black.opacity(0.16),
-                                lineWidth: 0.75
+                                lineWidth: 0.6
                             )
                     )
 
@@ -473,12 +535,12 @@ private struct PopoverContentView: View {
                     Circle()
                         .strokeBorder(
                             colorScheme == .dark ? Color.white.opacity(0.92) : Color.primary.opacity(0.75),
-                            lineWidth: 1.6
+                            lineWidth: 1.5
                         )
-                        .frame(width: 23, height: 23)
+                        .frame(width: 22, height: 22)
                 }
             }
-            .frame(width: 23, height: 23)
+            .frame(width: 22, height: 22)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -488,30 +550,12 @@ private struct PopoverContentView: View {
 
     private var hexTextField: some View {
         TextField("#rrggbb", text: $hexDraft)
-            .textFieldStyle(.plain)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             .multilineTextAlignment(.center)
             .focused($isHexFocused)
-            .frame(width: 72)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        colorScheme == .dark
-                            ? Color.white.opacity(0.07)
-                            : Color.black.opacity(0.05)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(
-                        isHexFocused
-                            ? Color.accentColor.opacity(0.85)
-                            : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)),
-                        lineWidth: isHexFocused ? 1.2 : 0.75
-                    )
-            )
+            .frame(width: 76)
             .onSubmit {
                 commitHexInput()
             }
@@ -544,7 +588,7 @@ private struct PopoverContentView: View {
     }
 }
 
-// MARK: - Dynamic Menu Bar Icon (22 x 16)
+// MARK: - Dynamic Menu Bar Icon (22 x 16, Memoized)
 
 @MainActor
 private enum MenuBarIconRenderer {
@@ -583,7 +627,6 @@ private enum MenuBarIconRenderer {
             let baseAlpha: CGFloat = connected ? 1.0 : 0.4
             let monochromeColor = NSColor.labelColor.withAlphaComponent(baseAlpha)
 
-            // 1. 3 Upward Ambient Rays (when Ambient Backlight is on)
             if connected && backOn {
                 let rayColor: NSColor
                 if showColoredRays {
@@ -602,15 +645,12 @@ private enum MenuBarIconRenderer {
                 ctx.setLineWidth(1.55)
                 ctx.setLineCap(.round)
 
-                // Left ray
                 ctx.move(to: CGPoint(x: 6.6, y: 4.5))
                 ctx.addLine(to: CGPoint(x: 5.1, y: 1.6))
 
-                // Center ray
                 ctx.move(to: CGPoint(x: 11.0, y: 4.3))
                 ctx.addLine(to: CGPoint(x: 11.0, y: 1.2))
 
-                // Right ray
                 ctx.move(to: CGPoint(x: 15.4, y: 4.5))
                 ctx.addLine(to: CGPoint(x: 16.9, y: 1.6))
 
@@ -618,7 +658,6 @@ private enum MenuBarIconRenderer {
                 ctx.restoreGState()
             }
 
-            // 2. Horizontal Light Bar
             ctx.saveGState()
             let barRect = CGRect(x: 3.0, y: 6.2, width: 16.0, height: 2.6)
             let barPath = CGPath(roundedRect: barRect, cornerWidth: 1.3, cornerHeight: 1.3, transform: nil)
@@ -627,7 +666,6 @@ private enum MenuBarIconRenderer {
             ctx.fillPath()
             ctx.restoreGState()
 
-            // 3. Downward Beam Cone (when Front Desk Light is on)
             if connected && frontOn {
                 ctx.saveGState()
                 let cone = CGMutablePath()
