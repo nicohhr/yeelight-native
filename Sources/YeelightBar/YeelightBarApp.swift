@@ -518,7 +518,6 @@ private struct PopoverContentView: View {
                         in: Double(FrontLightState.minBrightness)...Double(FrontLightState.maxBrightness),
                         onEditingChanged: { vm.isDraggingFront = $0 }
                     )
-                    .tint(vm.frontColor)
 
                     Text("\(vm.frontBrightness)%")
                         .font(.system(size: 11.5))
@@ -544,7 +543,6 @@ private struct PopoverContentView: View {
                         in: Double(FrontLightState.minKelvin)...Double(FrontLightState.maxKelvin),
                         onEditingChanged: { vm.isDraggingFront = $0 }
                     )
-                    .tint(vm.frontColor)
 
                     Text("\(String(vm.frontTemperature)) K")
                         .font(.system(size: 11.5))
@@ -558,10 +556,8 @@ private struct PopoverContentView: View {
                 }
                 .padding(.top, 2)
             }
-            .compositingGroup()
             .opacity(controlsOpacity)
             .disabled(!vm.isConnected)
-            .animation(.easeInOut(duration: 0.15), value: controlsOpacity)
         }
         .padding(.horizontal, 2)
     }
@@ -607,7 +603,6 @@ private struct PopoverContentView: View {
                         in: 1...100,
                         onEditingChanged: { vm.isDraggingBack = $0 }
                     )
-                    .tint(vm.backColor)
 
                     Text("\(vm.backBrightness)%")
                         .font(.system(size: 11.5))
@@ -685,10 +680,8 @@ private struct PopoverContentView: View {
                     }
                 }
             }
-            .compositingGroup()
             .opacity(controlsOpacity)
             .disabled(!vm.isConnected)
-            .animation(.easeInOut(duration: 0.15), value: controlsOpacity)
         }
         .padding(.horizontal, 2)
     }

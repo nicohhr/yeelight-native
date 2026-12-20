@@ -13,9 +13,9 @@ struct KelvinPresetRow: View {
 
     private static let kelvinGradient = LinearGradient(
         stops: [
-            .init(color: Color(red: 255.0 / 255.0, green: 202.0 / 255.0, blue: 135.0 / 255.0), location: 0.0),
-            .init(color: Color(red: 255.0 / 255.0, green: 241.0 / 255.0, blue: 220.0 / 255.0), location: 0.5),
-            .init(color: Color(red: 209.0 / 255.0, green: 232.0 / 255.0, blue: 255.0 / 255.0), location: 1.0)
+            .init(color: Color(red: 1.0, green: 0.64, blue: 0.24), location: 0.0),
+            .init(color: Color(red: 1.0, green: 0.90, blue: 0.72), location: 0.5),
+            .init(color: Color(red: 0.38, green: 0.72, blue: 1.0), location: 1.0)
         ],
         startPoint: .leading,
         endPoint: .trailing
