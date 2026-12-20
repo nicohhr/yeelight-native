@@ -124,13 +124,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func syncPanelAppearance() {
-        let isDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        // Clear any pinned appearance before reading NSApp's live effectiveAppearance (handles macOS Auto Dark/Light mode)
+        panel?.appearance = nil
+        hostingView?.appearance = nil
+        glassContainerView?.appearance = nil
+        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         panel?.appearance = appearance
         hostingView?.appearance = appearance
         glassContainerView?.appearance = appearance
         if #available(macOS 26.0, *), let glass = glassContainerView as? NSGlassEffectView {
-            // Match macOS 27's dark translucent Sound / Control Center panel in Dark Mode
             glass.tintColor = isDark ? NSColor(white: 0.14, alpha: 0.56) : nil
         }
     }
@@ -477,7 +480,7 @@ private struct PopoverContentView: View {
     // MARK: - Desk Section (Each Metric Shown Once)
 
     private var deskSection: some View {
-        let controlsOpacity: Double = !vm.isConnected ? 0.38 : (vm.frontOn ? 1.0 : 0.48)
+        let controlsOpacity: Double = vm.isConnected ? 1.0 : 0.38
 
         return VStack(spacing: 8) {
             HStack {
@@ -566,7 +569,7 @@ private struct PopoverContentView: View {
     // MARK: - Ambient Section (Color Collapsed by Default, Zero Duplication)
 
     private var ambientSection: some View {
-        let controlsOpacity: Double = !vm.isConnected ? 0.38 : (vm.backOn ? 1.0 : 0.48)
+        let controlsOpacity: Double = vm.isConnected ? 1.0 : 0.38
 
         return VStack(spacing: 8) {
             HStack {
