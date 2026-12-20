@@ -119,7 +119,7 @@ struct StudioElevationView: View {
                         HStack(spacing: 6) {
                             Text(connected ? "\(frontBrightness)%" : "—")
                                 .foregroundStyle(.white.opacity(connected && frontOn ? 0.92 : 0.42))
-                            Text(connected ? "\(frontTemperature) K" : "")
+                            Text(connected ? "\(String(frontTemperature)) K" : "")
                                 .foregroundStyle(.white.opacity(connected && frontOn ? 0.62 : 0.36))
                         }
                         .font(.system(size: 11.5, weight: .medium))
@@ -131,11 +131,11 @@ struct StudioElevationView: View {
             }
             .allowsHitTesting(false)
         }
-        .aspectRatio(316.0 / 172.0, contentMode: .fit)
+        .frame(width: 316, height: 172)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.75)
+                .strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
         )
     }
 }

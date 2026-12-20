@@ -5,7 +5,7 @@ import YeelightCore
 @main
 struct YeelightBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var vm = LightBarViewModel()
+    @State private var vm = LightBarViewModel(autoConnect: !CommandLine.arguments.contains("--render-snapshot"))
 
     var body: some Scene {
         MenuBarExtra {
@@ -28,6 +28,54 @@ struct YeelightBarApp: App {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--render-snapshot"), idx + 1 < args.count {
+            let outputPath = args[idx + 1]
+            let isLight = args.contains("--light")
+            let deskOn = !args.contains("--desk-off")
+            renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn)
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool) {
+        let vm = LightBarViewModel(autoConnect: false)
+        vm.connection = .connected(YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38"))
+        vm.frontOn = deskOn
+        vm.frontBrightness = 80
+        vm.frontTemperature = 4000
+        vm.backOn = true
+        vm.backBrightness = 72
+        vm.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
+
+        let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        let rootView = PopoverContentView(vm: vm)
+            .environment(\.colorScheme, isLight ? .light : .dark)
+            .background(isLight ? Color(white: 0.94) : Color(red: 0.14, green: 0.145, blue: 0.17))
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.appearance = appearance
+        let fitting = hosting.fittingSize
+        let size = NSSize(width: max(340, fitting.width), height: fitting.height)
+        hosting.frame = NSRect(origin: .zero, size: size)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = appearance
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
     }
 }
 
@@ -44,7 +92,7 @@ private struct PopoverContentView: View {
 
     private static let leadingIconWidth: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
-    private static let readoutWidth: CGFloat = 48
+    private static let readoutWidth: CGFloat = 50
 
     private static let kelvinGradient = Gradient(stops: [
         .init(color: Color(red: 255.0 / 255.0, green: 202.0 / 255.0, blue: 135.0 / 255.0), location: 0.0), // #ffca87
@@ -61,6 +109,7 @@ private struct PopoverContentView: View {
         }
         .padding(12)
         .frame(width: 340)
+        .fixedSize(horizontal: true, vertical: true)
         .background(.ultraThinMaterial)
         .onAppear {
             hexDraft = vm.backHex
@@ -101,31 +150,37 @@ private struct PopoverContentView: View {
                 }
                 .help("Refresh connection")
 
-                Menu {
-                    Button("Rediscover") {
-                        vm.reconnect(forceDiscover: true)
-                    }
-                    Toggle(
-                        "Launch at Login",
-                        isOn: Binding(
-                            get: { vm.launchAtLogin },
-                            set: { _ in vm.toggleLaunchAtLogin() }
-                        )
-                    )
-                    Divider()
-                    Button("Quit YeelightBar") {
-                        NSApplication.shared.terminate(nil)
-                    }
-                } label: {
+                ZStack {
                     GlassCircleLabel(isHovered: isMenuHovered) {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
+                    Menu {
+                        Button("Rediscover") {
+                            vm.reconnect(forceDiscover: true)
+                        }
+                        Toggle(
+                            "Launch at Login",
+                            isOn: Binding(
+                                get: { vm.launchAtLogin },
+                                set: { _ in vm.toggleLaunchAtLogin() }
+                            )
+                        )
+                        Divider()
+                        Button("Quit YeelightBar") {
+                            NSApplication.shared.terminate(nil)
+                        }
+                    } label: {
+                        Color.clear
+                            .frame(width: 26, height: 26)
+                            .contentShape(Circle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 26, height: 26)
+                    .focusEffectDisabled()
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .onHover { isMenuHovered = $0 }
                 .help("Options")
             }
@@ -227,7 +282,7 @@ private struct PopoverContentView: View {
                                 onChange: { vm.editFrontTemperature(Int($0.rounded()), immediate: false) }
                             )
 
-                            Text("\(vm.frontTemperature) K")
+                            Text("\(String(vm.frontTemperature)) K")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -241,6 +296,7 @@ private struct PopoverContentView: View {
                         .padding(.trailing, Self.readoutWidth + Self.rowSpacing)
                     }
                 }
+                .compositingGroup()
                 .opacity(controlsOpacity)
                 .disabled(!vm.isConnected)
                 .animation(.easeInOut(duration: 0.16), value: controlsOpacity)
@@ -303,6 +359,7 @@ private struct PopoverContentView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: Self.readoutWidth, alignment: .trailing)
                 }
+                .compositingGroup()
                 .opacity(controlsOpacity)
                 .disabled(!vm.isConnected)
                 .animation(.easeInOut(duration: 0.16), value: controlsOpacity)
@@ -351,6 +408,7 @@ private struct PopoverContentView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .onHover { isColorHeaderHovered = $0 }
                 .opacity(controlsOpacity)
 
@@ -424,6 +482,7 @@ private struct PopoverContentView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .help(hex.uppercased())
     }
 

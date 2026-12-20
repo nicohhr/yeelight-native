@@ -63,7 +63,7 @@ final class LightBarViewModel {
 
     var frontSummary: String {
         guard isConnected else { return "—" }
-        return frontOn ? "\(frontBrightness)% · \(frontTemperature) K" : "Off"
+        return frontOn ? "\(frontBrightness)% · \(String(frontTemperature)) K" : "Off"
     }
 
     var backSummary: String {
@@ -83,8 +83,9 @@ final class LightBarViewModel {
         ColorMath.swiftUIColor(from: backRGB)
     }
 
-    init() {
+    init(autoConnect: Bool = true) {
         refreshLaunchAtLoginStatus()
+        guard autoConnect else { return }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,

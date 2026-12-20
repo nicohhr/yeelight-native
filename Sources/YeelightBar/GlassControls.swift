@@ -138,6 +138,7 @@ struct GlassCircleButton<Label: View>: View {
             }
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .onHover { isHovered = $0 }
     }
 }
@@ -329,36 +330,26 @@ struct GlassSlider: View {
         return ZStack {
             pill
                 .fill(
-                    colorScheme == .dark
-                        ? LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDragging ? 0.98 : 0.90),
-                                Color.white.opacity(isDragging ? 0.82 : 0.72)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        : LinearGradient(
-                            colors: [
-                                Color.white,
-                                Color(white: 0.95)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDragging ? 1.0 : 0.98),
+                            Color(white: colorScheme == .dark ? 0.88 : 0.94)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
             pill
                 .strokeBorder(
                     colorScheme == .dark
-                        ? Color.white.opacity(0.65)
-                        : Color.black.opacity(0.14),
+                        ? Color.white.opacity(0.75)
+                        : Color.black.opacity(0.16),
                     lineWidth: 0.75
                 )
-            // Subtle center grip specular sheen
             Capsule(style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.65), Color.clear],
+                        colors: [Color.white.opacity(0.85), Color.clear],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -366,12 +357,12 @@ struct GlassSlider: View {
                 .padding(1.5)
         }
         .frame(width: Self.thumbWidth, height: Self.thumbHeight)
-        .scaleEffect(isDragging ? 1.04 : (isHovered ? 1.015 : 1.0))
+        .scaleEffect(isDragging ? 1.05 : (isHovered ? 1.02 : 1.0))
         .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.18),
-            radius: isDragging ? 4 : 2.5,
+            color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.20),
+            radius: isDragging ? 4.5 : 2.8,
             x: 0,
-            y: 1
+            y: 1.2
         )
         .animation(.easeOut(duration: 0.12), value: isDragging)
         .animation(.easeOut(duration: 0.12), value: isHovered)
@@ -464,7 +455,7 @@ struct KelvinTickRow: View {
                 Text(stop.title)
                     .font(.system(size: 9.5, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected || hovered ? .primary : .secondary)
-                Text("\(stop.kelvin)K")
+                Text("\(String(stop.kelvin))K")
                     .font(.system(size: 8.5, weight: .regular))
                     .monospacedDigit()
                     .foregroundStyle(selected ? .secondary : .tertiary)
@@ -472,7 +463,8 @@ struct KelvinTickRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(stop.title) \(stop.kelvin)K")
+        .focusEffectDisabled()
+        .accessibilityLabel("\(stop.title) \(String(stop.kelvin))K")
         .onHover { isOver in
             hoveredKelvin = isOver ? stop.kelvin : (hoveredKelvin == stop.kelvin ? nil : hoveredKelvin)
         }
@@ -562,7 +554,7 @@ struct HueSaturationField: View {
                     }
             )
         }
-        .frame(height: 104)
+        .frame(height: 96)
     }
 
     private var reticle: some View {
