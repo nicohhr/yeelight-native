@@ -17,9 +17,21 @@ test:
 app:
 	swift build -c release --product YeelightBar
 	rm -rf "$(APP_BUNDLE)"
-	mkdir -p "$(APP_BUNDLE)/Contents/MacOS"
+	mkdir -p "$(APP_BUNDLE)/Contents/MacOS" "$(APP_BUNDLE)/Contents/Resources"
 	install -m 755 .build/release/YeelightBar "$(APP_BUNDLE)/Contents/MacOS/YeelightBar"
 	cp Resources/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
+	xcrun actool Resources/AppIcon.icon \
+		--compile "$(APP_BUNDLE)/Contents/Resources" \
+		--output-format human-readable-text \
+		--notices --warnings --errors \
+		--output-partial-info-plist /tmp/yeelightbar-icon-partial.plist \
+		--app-icon AppIcon \
+		--include-all-app-icons \
+		--enable-on-demand-resources NO \
+		--development-region en \
+		--target-device mac \
+		--minimum-deployment-target 14.0 \
+		--platform macosx
 	codesign --force --sign - "$(APP_BUNDLE)"
 
 install-cli: release
