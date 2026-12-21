@@ -19,16 +19,17 @@ struct YeelightBarMain {
 /// via a critically-damped spring on `CADisplayLink`—so the window never resizes,
 /// top controls never shift or flicker, and the rounded outer shadow stays locked at 120fps.
 private final class GlassPanelRootView: NSView {
-    static let padLeft: CGFloat = 24
-    static let padRight: CGFloat = 24
+    static let padLeft: CGFloat = 64
+    static let padRight: CGFloat = 64
     static let padTop: CGFloat = 6
-    static let padBottom: CGFloat = 28
+    static let padBottom: CGFloat = 72
 
     private let glassView: NSView
     private let cornerRadius: CGFloat
     private let glassHeightConstraint: NSLayoutConstraint
     private let shadowHostLayer = CALayer()
-    private let shadowCasterLayer = CALayer()
+    private let keyShadowLayer = CALayer()
+    private let contactShadowLayer = CALayer()
     private let shadowMaskLayer = CAShapeLayer()
 
     private var currentHeight: CGFloat
@@ -51,12 +52,21 @@ private final class GlassPanelRootView: NSView {
         shadowMaskLayer.fillRule = .evenOdd
         shadowHostLayer.mask = shadowMaskLayer
 
-        shadowCasterLayer.backgroundColor = NSColor.clear.cgColor
-        shadowCasterLayer.shadowColor = NSColor.black.cgColor
-        shadowCasterLayer.shadowOpacity = 0.28
-        shadowCasterLayer.shadowRadius = 14
-        shadowCasterLayer.shadowOffset = CGSize(width: 0, height: -6)
-        shadowHostLayer.addSublayer(shadowCasterLayer)
+        // Dual-layer macOS popover shadow: wide airy key bloom + subtle tight contact edge
+        keyShadowLayer.backgroundColor = NSColor.clear.cgColor
+        keyShadowLayer.shadowColor = NSColor.black.cgColor
+        keyShadowLayer.shadowOpacity = 0.20
+        keyShadowLayer.shadowRadius = 22
+        keyShadowLayer.shadowOffset = CGSize(width: 0, height: -9)
+
+        contactShadowLayer.backgroundColor = NSColor.clear.cgColor
+        contactShadowLayer.shadowColor = NSColor.black.cgColor
+        contactShadowLayer.shadowOpacity = 0.08
+        contactShadowLayer.shadowRadius = 4
+        contactShadowLayer.shadowOffset = CGSize(width: 0, height: -1.5)
+
+        shadowHostLayer.addSublayer(keyShadowLayer)
+        shadowHostLayer.addSublayer(contactShadowLayer)
         layer?.addSublayer(shadowHostLayer)
 
         glassView.translatesAutoresizingMaskIntoConstraints = false
@@ -75,7 +85,8 @@ private final class GlassPanelRootView: NSView {
     }
 
     func updateShadowAppearance(isDark: Bool) {
-        shadowCasterLayer.shadowOpacity = isDark ? 0.44 : 0.24
+        keyShadowLayer.shadowOpacity = isDark ? 0.21 : 0.17
+        contactShadowLayer.shadowOpacity = isDark ? 0.09 : 0.07
     }
 
     func stopAnimations() {
@@ -150,7 +161,8 @@ private final class GlassPanelRootView: NSView {
 
     private func updateShadowGeometry(cardHeight: CGFloat) {
         shadowHostLayer.frame = bounds
-        shadowCasterLayer.frame = bounds
+        keyShadowLayer.frame = bounds
+        contactShadowLayer.frame = bounds
         shadowMaskLayer.frame = bounds
 
         let cardWidth = max(0, bounds.width - Self.padLeft - Self.padRight)
@@ -162,7 +174,8 @@ private final class GlassPanelRootView: NSView {
             cornerHeight: cornerRadius,
             transform: nil
         )
-        shadowCasterLayer.shadowPath = cardPath
+        keyShadowLayer.shadowPath = cardPath
+        contactShadowLayer.shadowPath = cardPath
 
         let cutout = CGMutablePath()
         cutout.addRect(bounds)
@@ -175,6 +188,11 @@ private final class GlassPanelRootView: NSView {
 private final class LiquidGlassPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        // Allow transparent shadow padding to extend past screen edges while card itself stays clamped
+        frameRect
+    }
 
     override func cancelOperation(_ sender: Any?) {
         orderOut(sender)
@@ -201,7 +219,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let isLight = args.contains("--light")
             let deskOn = !args.contains("--desk-off")
             let expandColor = args.contains("--expand-color")
-            renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn, expandColor: expandColor)
+            let whiteBg = args.contains("--white-bg")
+            renderSnapshot(to: outputPath, isLight: isLight, deskOn: deskOn, expandColor: expandColor, whiteBg: whiteBg)
             NSApplication.shared.terminate(nil)
             return
         }
@@ -471,7 +490,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     // MARK: - Visual Verification Snapshot
 
-    private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool) {
+    private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool, whiteBg: Bool = false) {
         let previewVM = LightBarViewModel(autoConnect: false)
         previewVM.connection = .connected(
             YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38")
@@ -505,7 +524,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let backdrop = NSView(frame: NSRect(origin: .zero, size: outerSize))
         backdrop.appearance = appearance
         backdrop.wantsLayer = true
-        backdrop.layer?.backgroundColor = (isLight ? NSColor(white: 0.86, alpha: 1) : NSColor(red: 0.11, green: 0.115, blue: 0.135, alpha: 1)).cgColor
+        backdrop.layer?.backgroundColor = (
+            whiteBg
+                ? NSColor.white
+                : (isLight ? NSColor(white: 0.86, alpha: 1) : NSColor(red: 0.11, green: 0.115, blue: 0.135, alpha: 1))
+        ).cgColor
 
         let contentClipView = NSView()
         contentClipView.wantsLayer = true
