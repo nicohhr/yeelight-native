@@ -287,6 +287,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
+        p.animationBehavior = .none
         p.delegate = self
 
         // Pin NSHostingView strictly to the TOP of a clipping container so top controls stay
@@ -419,7 +420,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         syncPanelAppearance()
         animateCardHeight(expanded: vm?.isColorExpanded ?? false, animated: false)
         let frame = computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
-        panel.setFrame(frame, display: true)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            ctx.allowsImplicitAnimation = false
+            panel.animator().alphaValue = 1
+            panel.setFrame(frame, display: true)
+        }
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
