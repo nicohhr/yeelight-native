@@ -510,13 +510,13 @@ private struct PopoverContentView: View {
                         .foregroundStyle(secondaryInk)
                         .frame(width: Self.leadingIconWidth)
 
-                    Slider(
-                        value: Binding(
-                            get: { Double(vm.frontBrightness) },
-                            set: { vm.editFrontBrightness(Int($0.rounded())) }
-                        ),
-                        in: Double(FrontLightState.minBrightness)...Double(FrontLightState.maxBrightness),
-                        onEditingChanged: { vm.isDraggingFront = $0 }
+                    GlassSlider(
+                        value: vm.frontBrightness,
+                        in: FrontLightState.minBrightness...FrontLightState.maxBrightness,
+                        step: 1,
+                        trackStyle: .accent,
+                        onEditingChanged: { vm.isDraggingFront = $0 },
+                        onChange: { vm.editFrontBrightness($0) }
                     )
 
                     Text("\(vm.frontBrightness)%")
@@ -532,10 +532,11 @@ private struct PopoverContentView: View {
                         .foregroundStyle(secondaryInk)
                         .frame(width: Self.leadingIconWidth)
 
-                    KelvinGradientSlider(
+                    GlassSlider(
                         value: vm.frontTemperature,
                         in: FrontLightState.minKelvin...FrontLightState.maxKelvin,
                         step: 100,
+                        trackStyle: .kelvinGradient,
                         onEditingChanged: { vm.isDraggingFront = $0 },
                         onChange: { vm.editFrontTemperature($0, immediate: false) }
                     )
@@ -591,13 +592,13 @@ private struct PopoverContentView: View {
                         .foregroundStyle(secondaryInk)
                         .frame(width: Self.leadingIconWidth)
 
-                    Slider(
-                        value: Binding(
-                            get: { Double(vm.backBrightness) },
-                            set: { vm.editBackBrightness(Int($0.rounded())) }
-                        ),
+                    GlassSlider(
+                        value: vm.backBrightness,
                         in: 1...100,
-                        onEditingChanged: { vm.isDraggingBack = $0 }
+                        step: 1,
+                        trackStyle: .accent,
+                        onEditingChanged: { vm.isDraggingBack = $0 },
+                        onChange: { vm.editBackBrightness($0) }
                     )
 
                     Text("\(vm.backBrightness)%")

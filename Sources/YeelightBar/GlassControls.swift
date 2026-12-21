@@ -1,21 +1,28 @@
 import SwiftUI
 
-// MARK: - Native-Matched Kelvin Gradient Slider
+// MARK: - Unified Native-Matched Slider (Pure White Thumb + Accent or Kelvin Track)
 
-struct KelvinGradientSlider: View {
+struct GlassSlider: View {
+    enum TrackStyle {
+        case accent
+        case kelvinGradient
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
 
     let value: Int
     let range: ClosedRange<Int>
     let step: Int
+    let trackStyle: TrackStyle
     let onEditingChanged: (Bool) -> Void
     let onChange: (Int) -> Void
 
     @State private var displayValue: Double
     @State private var isDragging: Bool = false
 
-    private static let thumbDiameter: CGFloat = 20
+    private static let thumbWidth: CGFloat = 22
+    private static let thumbHeight: CGFloat = 18
     private static let trackHeight: CGFloat = 4.5
 
     // 2700 K (0.0) -> 4000 K (~0.35) -> 6500 K (1.0)
@@ -33,13 +40,15 @@ struct KelvinGradientSlider: View {
     init(
         value: Int,
         in range: ClosedRange<Int>,
-        step: Int = 100,
+        step: Int = 1,
+        trackStyle: TrackStyle = .accent,
         onEditingChanged: @escaping (Bool) -> Void = { _ in },
         onChange: @escaping (Int) -> Void
     ) {
         self.value = value
         self.range = range
         self.step = max(1, step)
+        self.trackStyle = trackStyle
         self.onEditingChanged = onEditingChanged
         self.onChange = onChange
         self._displayValue = State(initialValue: Double(value))
@@ -54,44 +63,14 @@ struct KelvinGradientSlider: View {
 
     var body: some View {
         GeometryReader { geo in
-            let radius = Self.thumbDiameter / 2
-            let travel = max(1, geo.size.width - Self.thumbDiameter)
+            let radius = Self.thumbWidth / 2
+            let travel = max(1, geo.size.width - Self.thumbWidth)
             let thumbX = radius + normalizedFraction * travel
 
             ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(Self.kelvinGradient)
-                    .frame(height: Self.trackHeight)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                colorScheme == .dark
-                                    ? Color.white.opacity(0.16)
-                                    : Color.black.opacity(0.12),
-                                lineWidth: 0.5
-                            )
-                    )
+                trackView(totalWidth: geo.size.width, fillWidth: thumbX)
 
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                colorScheme == .dark
-                                    ? Color.black.opacity(0.28)
-                                    : Color.black.opacity(0.16),
-                                lineWidth: 0.5
-                            )
-                    )
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14),
-                        radius: isDragging ? 2.4 : 1.5,
-                        x: 0,
-                        y: 0.75
-                    )
-                    .scaleEffect(isDragging ? 1.05 : 1.0)
-                    .animation(.easeOut(duration: 0.12), value: isDragging)
+                thumbView
                     .position(x: thumbX, y: geo.size.height / 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -139,12 +118,111 @@ struct KelvinGradientSlider: View {
                     }
             )
         }
-        .frame(height: Self.thumbDiameter)
+        .frame(height: 22)
         .onChange(of: value) { _, newValue in
             guard !isDragging else { return }
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 displayValue = Double(newValue)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var thumbView: some View {
+        let width: CGFloat = isDragging ? 26 : Self.thumbWidth
+        let height: CGFloat = isDragging ? 20 : Self.thumbHeight
+
+        if #available(macOS 26.0, *) {
+            Capsule(style: .continuous)
+                .fill(
+                    isDragging
+                        ? Color.white.opacity(0.32)
+                        : Color.white.opacity(0.92)
+                )
+                .frame(width: width, height: height)
+                .glassEffect(
+                    isDragging
+                        ? .clear
+                        : .regular.tint(.white.opacity(0.85)),
+                    in: Capsule(style: .continuous)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isDragging ? 0.85 : 0.98),
+                                    Color.black.opacity(colorScheme == .dark ? 0.22 : 0.12)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.65
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.16),
+                    radius: isDragging ? 3.2 : 1.8,
+                    x: 0,
+                    y: isDragging ? 1.5 : 0.9
+                )
+                .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isDragging)
+        } else {
+            Capsule(style: .continuous)
+                .fill(Color.white)
+                .frame(width: width, height: height)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark
+                                ? Color.black.opacity(0.28)
+                                : Color.black.opacity(0.16),
+                            lineWidth: 0.5
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14),
+                    radius: isDragging ? 2.4 : 1.5,
+                    x: 0,
+                    y: 0.75
+                )
+                .animation(.easeOut(duration: 0.14), value: isDragging)
+        }
+    }
+
+    @ViewBuilder
+    private func trackView(totalWidth: CGFloat, fillWidth: CGFloat) -> some View {
+        switch trackStyle {
+        case .accent:
+            let unfilled = colorScheme == .dark
+                ? Color.white.opacity(0.20)
+                : Color.black.opacity(0.18)
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(unfilled)
+                    .frame(width: totalWidth, height: Self.trackHeight)
+
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(width: max(0, min(totalWidth, fillWidth)), height: Self.trackHeight)
+            }
+            .clipShape(Capsule(style: .continuous))
+            .frame(height: Self.trackHeight)
+
+        case .kelvinGradient:
+            Capsule(style: .continuous)
+                .fill(Self.kelvinGradient)
+                .frame(height: Self.trackHeight)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.16)
+                                : Color.black.opacity(0.12),
+                            lineWidth: 0.5
+                        )
+                )
         }
     }
 }
