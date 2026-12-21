@@ -15,21 +15,33 @@ struct YeelightBarMain {
 }
 
 /// Transparent root container for the borderless Liquid Glass panel.
-/// Renders a rounded outer shadow masked outside the glass card so `p.hasShadow = false`
-/// avoids macOS 26's rectangular borderless-window shadow/stroke artifact at the corners.
+/// Keeps the card pinned to the top edge and smoothly grows/shrinks ONLY its bottom edge
+/// via a critically-damped spring on `CADisplayLink`—so the window never resizes,
+/// top controls never shift or flicker, and the rounded outer shadow stays locked at 120fps.
 private final class GlassPanelRootView: NSView {
     static let padLeft: CGFloat = 24
     static let padRight: CGFloat = 24
     static let padTop: CGFloat = 6
     static let padBottom: CGFloat = 28
 
+    private let glassView: NSView
     private let cornerRadius: CGFloat
+    private let glassHeightConstraint: NSLayoutConstraint
     private let shadowHostLayer = CALayer()
     private let shadowCasterLayer = CALayer()
     private let shadowMaskLayer = CAShapeLayer()
 
-    init(glassView: NSView, cornerRadius: CGFloat) {
+    private var currentHeight: CGFloat
+    private var targetHeight: CGFloat
+    private var velocity: CGFloat = 0
+    private var heightDisplayLink: CADisplayLink?
+
+    init(glassView: NSView, cornerRadius: CGFloat, initialHeight: CGFloat) {
+        self.glassView = glassView
         self.cornerRadius = cornerRadius
+        self.currentHeight = initialHeight
+        self.targetHeight = initialHeight
+        self.glassHeightConstraint = glassView.heightAnchor.constraint(equalToConstant: initialHeight)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -53,7 +65,7 @@ private final class GlassPanelRootView: NSView {
             glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padLeft),
             glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padRight),
             glassView.topAnchor.constraint(equalTo: topAnchor, constant: Self.padTop),
-            glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.padBottom)
+            glassHeightConstraint
         ])
     }
 
@@ -66,21 +78,84 @@ private final class GlassPanelRootView: NSView {
         shadowCasterLayer.shadowOpacity = isDark ? 0.44 : 0.24
     }
 
+    func stopAnimations() {
+        heightDisplayLink?.invalidate()
+        heightDisplayLink = nil
+        velocity = 0
+    }
+
+    func setCardHeight(_ target: CGFloat, animated: Bool) {
+        let clamped = max(1, target)
+        targetHeight = clamped
+        if !animated {
+            stopAnimations()
+            currentHeight = clamped
+            applyHeight(clamped)
+            return
+        }
+        guard abs(currentHeight - targetHeight) > 0.25 else {
+            stopAnimations()
+            currentHeight = clamped
+            applyHeight(clamped)
+            return
+        }
+        if heightDisplayLink == nil {
+            let link = displayLink(target: self, selector: #selector(stepHeightAnimation(_:)))
+            link.add(to: .main, forMode: .common)
+            heightDisplayLink = link
+        }
+    }
+
+    @objc private func stepHeightAnimation(_ link: CADisplayLink) {
+        let rawDt = link.targetTimestamp - link.timestamp
+        let dt = CGFloat(min(max(rawDt, 1.0 / 240.0), 1.0 / 30.0))
+
+        // Critically damped spring: silky, natural deceleration with zero bounce
+        let stiffness: CGFloat = 420.0
+        let damping: CGFloat = 41.0
+        let displacement = currentHeight - targetHeight
+        let acceleration = -stiffness * displacement - damping * velocity
+        velocity += acceleration * dt
+        currentHeight += velocity * dt
+
+        if abs(currentHeight - targetHeight) < 0.2 && abs(velocity) < 1.0 {
+            currentHeight = targetHeight
+            stopAnimations()
+        }
+
+        applyHeight(currentHeight)
+    }
+
+    private func applyHeight(_ height: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glassHeightConstraint.constant = height
+        layoutSubtreeIfNeeded()
+        updateShadowGeometry(cardHeight: height)
+        CATransaction.commit()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard glassView.frame.contains(point) else { return nil }
+        return super.hitTest(point)
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        updateShadowGeometry(cardHeight: currentHeight)
+        CATransaction.commit()
+    }
 
+    private func updateShadowGeometry(cardHeight: CGFloat) {
         shadowHostLayer.frame = bounds
         shadowCasterLayer.frame = bounds
         shadowMaskLayer.frame = bounds
 
-        let cardRect = NSRect(
-            x: Self.padLeft,
-            y: Self.padBottom,
-            width: max(0, bounds.width - Self.padLeft - Self.padRight),
-            height: max(0, bounds.height - Self.padTop - Self.padBottom)
-        )
+        let cardWidth = max(0, bounds.width - Self.padLeft - Self.padRight)
+        let cardY = bounds.height - Self.padTop - cardHeight
+        let cardRect = NSRect(x: Self.padLeft, y: cardY, width: cardWidth, height: max(0, cardHeight))
         let cardPath = CGPath(
             roundedRect: cardRect,
             cornerWidth: cornerRadius,
@@ -93,8 +168,6 @@ private final class GlassPanelRootView: NSView {
         cutout.addRect(bounds)
         cutout.addPath(cardPath)
         shadowMaskLayer.path = cutout
-
-        CATransaction.commit()
     }
 }
 
@@ -115,6 +188,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var hostingView: NSHostingView<PopoverContentView>?
     private var glassContainerView: NSView?
     private var panelRootView: GlassPanelRootView?
+    private var expandedCardHeight: CGFloat = 560
+    private var collapsedCardHeight: CGFloat = 432
     private var vm: LightBarViewModel?
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -153,8 +228,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func buildPanel(viewModel: LightBarViewModel) {
-        let rootView = PopoverContentView(vm: viewModel) { [weak self] in
-            self?.relayoutPanel(animated: true)
+        let rootView = PopoverContentView(vm: viewModel) { [weak self] expanded in
+            self?.animateCardHeight(expanded: expanded, animated: true)
         }
         let host = NSHostingView(rootView: rootView)
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -162,13 +237,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         host.layer?.backgroundColor = NSColor.clear.cgColor
         self.hostingView = host
 
-        let initialSize = host.fittingSize
-        let initialOuterSize = NSSize(
-            width: ceil(initialSize.width) + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
-            height: ceil(initialSize.height) + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+        let fullSize = host.fittingSize
+        let cardWidth = ceil(fullSize.width)
+        let expandedHeight = ceil(fullSize.height)
+        let collapsedHeight = max(200, expandedHeight - PopoverContentView.colorDrawerDelta)
+        self.expandedCardHeight = expandedHeight
+        self.collapsedCardHeight = collapsedHeight
+
+        // Window stays fixed at the expanded outer size so expanding/collapsing never resizes
+        // or repositions the NSWindow—only the top-pinned Liquid Glass card grows smoothly downward.
+        let fixedOuterSize = NSSize(
+            width: cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
+            height: expandedHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
         )
         let p = LiquidGlassPanel(
-            contentRect: NSRect(origin: .zero, size: initialOuterSize),
+            contentRect: NSRect(origin: .zero, size: fixedOuterSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -184,13 +267,26 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         p.isReleasedWhenClosed = false
         p.delegate = self
 
+        // Pin NSHostingView strictly to the TOP of a clipping container so top controls stay
+        // rock-solid while the glass card grows/shrinks from its bottom edge.
+        let contentClipView = NSView()
+        contentClipView.wantsLayer = true
+        contentClipView.layer?.masksToBounds = true
+        contentClipView.layer?.backgroundColor = NSColor.clear.cgColor
+        contentClipView.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: contentClipView.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: contentClipView.trailingAnchor),
+            host.topAnchor.constraint(equalTo: contentClipView.topAnchor)
+        ])
+
         let glassView: NSView
         let radius: CGFloat
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 22
             glass.style = .regular
-            glass.contentView = host
+            glass.contentView = contentClipView
             glassView = glass
             radius = 22
         } else {
@@ -201,18 +297,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             vfx.wantsLayer = true
             vfx.layer?.cornerRadius = 18
             vfx.layer?.masksToBounds = true
-            vfx.addSubview(host)
+            contentClipView.translatesAutoresizingMaskIntoConstraints = false
+            vfx.addSubview(contentClipView)
             NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
-                host.topAnchor.constraint(equalTo: vfx.topAnchor),
-                host.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
+                contentClipView.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
+                contentClipView.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
+                contentClipView.topAnchor.constraint(equalTo: vfx.topAnchor),
+                contentClipView.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
             ])
             glassView = vfx
             radius = 18
         }
 
-        let rootContainer = GlassPanelRootView(glassView: glassView, cornerRadius: radius)
+        let initialCardHeight = viewModel.isColorExpanded ? expandedHeight : collapsedHeight
+        let rootContainer = GlassPanelRootView(
+            glassView: glassView,
+            cornerRadius: radius,
+            initialHeight: initialCardHeight
+        )
         p.contentView = rootContainer
         self.glassContainerView = glassView
         self.panelRootView = rootContainer
@@ -266,6 +368,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private func openPanel() {
         guard let panel, let button = statusItem?.button, let buttonWindow = button.window else { return }
         syncPanelAppearance()
+        animateCardHeight(expanded: vm?.isColorExpanded ?? false, animated: false)
         let frame = computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
         panel.setFrame(frame, display: true)
         panel.alphaValue = 0
@@ -285,32 +388,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func closePanel() {
         guard let panel else { return }
+        panelRootView?.stopAnimations()
         removeMonitors()
         statusItem?.button?.highlight(false)
         panel.orderOut(nil)
     }
 
-    private func relayoutPanel(animated: Bool) {
-        guard let panel, panel.isVisible, let button = statusItem?.button, let buttonWindow = button.window else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.panel, panel.isVisible else { return }
-            let target = self.computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
-            if animated {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    panel.animator().setFrame(target, display: true)
-                }
-            } else {
-                panel.setFrame(target, display: true)
-            }
-        }
+    private func animateCardHeight(expanded: Bool, animated: Bool) {
+        let target = expanded ? expandedCardHeight : collapsedCardHeight
+        panelRootView?.setCardHeight(target, animated: animated)
     }
 
     private func computePanelFrame(anchorButton: NSStatusBarButton, anchorWindow: NSWindow) -> NSRect {
-        let size = hostingView?.fittingSize ?? NSSize(width: 336, height: 420)
-        let cardWidth = ceil(size.width)
-        let cardHeight = ceil(size.height)
+        let cardWidth = ceil(hostingView?.fittingSize.width ?? 336)
+        let maxCardHeight = expandedCardHeight
         let buttonInWindow = anchorButton.convert(anchorButton.bounds, to: nil)
         let buttonOnScreen = anchorWindow.convertToScreen(buttonInWindow)
         let screenFrame = anchorWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -320,13 +411,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
         var cardX = buttonOnScreen.midX - cardWidth / 2
         cardX = min(max(screenFrame.minX + margin, cardX), screenFrame.maxX - cardWidth - margin)
-        let cardY = buttonOnScreen.minY - cardHeight - gapBelowBar
+        let cardTop = buttonOnScreen.minY - gapBelowBar
+        let windowMinY = cardTop - maxCardHeight - GlassPanelRootView.padBottom
 
         return NSRect(
             x: round(cardX - GlassPanelRootView.padLeft),
-            y: round(cardY - GlassPanelRootView.padBottom),
+            y: round(windowMinY),
             width: cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
-            height: cardHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+            height: maxCardHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
         )
     }
 
@@ -393,22 +485,38 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         previewVM.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
 
         let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
-        let content = PopoverContentView(vm: previewVM, onHeightChange: {})
+        let content = PopoverContentView(vm: previewVM, onToggleColorExpanded: { _ in })
             .environment(\.colorScheme, isLight ? .light : .dark)
 
         let host = NSHostingView(rootView: content)
+        host.translatesAutoresizingMaskIntoConstraints = false
         host.appearance = appearance
-        let contentSize = host.fittingSize
-        host.frame = NSRect(origin: .zero, size: contentSize)
+        let fullSize = host.fittingSize
+        let cardWidth = ceil(fullSize.width)
+        let expandedHeight = ceil(fullSize.height)
+        let cardHeight = expandColor
+            ? expandedHeight
+            : max(200, expandedHeight - PopoverContentView.colorDrawerDelta)
 
         let outerSize = NSSize(
-            width: ceil(contentSize.width) + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
-            height: ceil(contentSize.height) + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+            width: cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
+            height: cardHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
         )
         let backdrop = NSView(frame: NSRect(origin: .zero, size: outerSize))
         backdrop.appearance = appearance
         backdrop.wantsLayer = true
         backdrop.layer?.backgroundColor = (isLight ? NSColor(white: 0.86, alpha: 1) : NSColor(red: 0.11, green: 0.115, blue: 0.135, alpha: 1)).cgColor
+
+        let contentClipView = NSView()
+        contentClipView.wantsLayer = true
+        contentClipView.layer?.masksToBounds = true
+        contentClipView.layer?.backgroundColor = NSColor.clear.cgColor
+        contentClipView.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: contentClipView.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: contentClipView.trailingAnchor),
+            host.topAnchor.constraint(equalTo: contentClipView.topAnchor)
+        ])
 
         let glassContainer: NSView
         let radius: CGFloat
@@ -418,7 +526,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             glass.cornerRadius = 22
             glass.style = .regular
             glass.tintColor = isLight ? nil : NSColor(white: 0.14, alpha: 0.56)
-            glass.contentView = host
+            glass.contentView = contentClipView
             glassContainer = glass
             radius = 22
         } else {
@@ -428,12 +536,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             vfx.wantsLayer = true
             vfx.layer?.cornerRadius = 18
             vfx.layer?.masksToBounds = true
-            vfx.addSubview(host)
+            contentClipView.translatesAutoresizingMaskIntoConstraints = false
+            vfx.addSubview(contentClipView)
+            NSLayoutConstraint.activate([
+                contentClipView.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
+                contentClipView.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
+                contentClipView.topAnchor.constraint(equalTo: vfx.topAnchor),
+                contentClipView.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
+            ])
             glassContainer = vfx
             radius = 18
         }
 
-        let rootContainer = GlassPanelRootView(glassView: glassContainer, cornerRadius: radius)
+        let rootContainer = GlassPanelRootView(
+            glassView: glassContainer,
+            cornerRadius: radius,
+            initialHeight: cardHeight
+        )
         rootContainer.frame = backdrop.bounds
         rootContainer.updateShadowAppearance(isDark: !isLight)
         backdrop.addSubview(rootContainer)
@@ -462,9 +581,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 // MARK: - Minimal, Single-Source-of-Truth Liquid Glass Panel Content
 
 private struct PopoverContentView: View {
+    static let colorDrawerContentHeight: CGFloat = 120 // 88pt field + 8pt spacing + 24pt swatches/hex row
+    static let colorDrawerTopGap: CGFloat = 8
+    static let colorDrawerDelta: CGFloat = colorDrawerContentHeight + colorDrawerTopGap
+
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var vm: LightBarViewModel
-    let onHeightChange: () -> Void
+    let onToggleColorExpanded: (Bool) -> Void
 
     @State private var hexDraft: String = ""
     @State private var isOptionsHovered = false
@@ -515,8 +638,11 @@ private struct PopoverContentView: View {
                 hexDraft = vm.backHex
             }
         }
-        .onChange(of: vm.isColorExpanded) { _, _ in
-            onHeightChange()
+        .onChange(of: vm.isColorExpanded) { _, expanded in
+            if !expanded {
+                isHexFocused = false
+            }
+            onToggleColorExpanded(expanded)
         }
     }
 
@@ -731,7 +857,7 @@ private struct PopoverContentView: View {
                 }
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
                         vm.isColorExpanded.toggle()
                     }
                 } label: {
@@ -747,11 +873,10 @@ private struct PopoverContentView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(primaryInk)
                         Spacer()
-                        if !vm.isColorExpanded {
-                            Text(vm.backHex)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(secondaryInk)
-                        }
+                        Text(vm.backHex)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(secondaryInk)
+                            .opacity(vm.isColorExpanded ? 0 : 1)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(secondaryInk)
@@ -773,31 +898,35 @@ private struct PopoverContentView: View {
                 .focusEffectDisabled()
                 .onHover { isColorHeaderHovered = $0 }
 
-                if vm.isColorExpanded {
-                    VStack(spacing: 8) {
-                        HueSaturationField(
-                            hue: vm.backHue,
-                            saturation: vm.backSaturation,
-                            currentColor: vm.backColor,
-                            onEditingChanged: { vm.isDraggingBack = $0 },
-                            onChange: { hue, sat in
-                                vm.editBackHueSaturation(hue: hue, saturation: sat)
-                            }
-                        )
-
-                        HStack(spacing: 6) {
-                            HStack(spacing: 6) {
-                                ForEach(ColorMath.ambientSwatches, id: \.self) { hex in
-                                    swatchButton(hex: hex)
-                                }
-                            }
-
-                            Spacer(minLength: 4)
-
-                            hexTextField
+                VStack(spacing: 8) {
+                    HueSaturationField(
+                        hue: vm.backHue,
+                        saturation: vm.backSaturation,
+                        currentColor: vm.backColor,
+                        onEditingChanged: { vm.isDraggingBack = $0 },
+                        onChange: { hue, sat in
+                            vm.editBackHueSaturation(hue: hue, saturation: sat)
                         }
+                    )
+
+                    HStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(ColorMath.ambientSwatches, id: \.self) { hex in
+                                swatchButton(hex: hex)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        hexTextField
                     }
+                    .frame(height: 24)
                 }
+                .frame(height: Self.colorDrawerContentHeight, alignment: .top)
+                .opacity(vm.isColorExpanded ? 1 : 0)
+                .offset(y: vm.isColorExpanded ? 0 : -6)
+                .allowsHitTesting(vm.isColorExpanded)
+                .accessibilityHidden(!vm.isColorExpanded)
             }
             .opacity(controlsOpacity)
             .disabled(!vm.isConnected)
