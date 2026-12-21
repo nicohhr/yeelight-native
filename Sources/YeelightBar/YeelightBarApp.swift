@@ -212,6 +212,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var lastAutoClosedAt: ContinuousClock.Instant?
+    private var isClosing: Bool = false
+    private var closeGeneration: Int = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
@@ -378,7 +380,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     @objc private func togglePanel(_ sender: AnyObject?) {
         guard let panel else { return }
-        if panel.isVisible {
+        if panel.isVisible && !isClosing {
             closePanel(autoDismiss: false)
         } else {
             // Belt-and-suspenders: if an outside-click/resignKey handler closed the panel
@@ -404,42 +406,52 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         statusItem?.button?.highlight(highlighted)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let shouldHighlight = self.panel?.isVisible == true
+            let shouldHighlight = (self.panel?.isVisible == true) && !self.isClosing
             self.statusItem?.button?.highlight(shouldHighlight)
         }
     }
 
     private func openPanel() {
         guard let panel, let button = statusItem?.button, let buttonWindow = button.window else { return }
+        closeGeneration += 1
+        isClosing = false
         lastAutoClosedAt = nil
         syncPanelAppearance()
         animateCardHeight(expanded: vm?.isColorExpanded ?? false, animated: false)
         let frame = computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
         panel.setFrame(frame, display: true)
-        panel.alphaValue = 0
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
         panel.makeFirstResponder(nil)
         setStatusButtonHighlighted(true)
-
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-        }
-
         installMonitors()
     }
 
     private func closePanel(autoDismiss: Bool = true) {
-        guard let panel else { return }
-        if autoDismiss && panel.isVisible {
+        guard let panel, panel.isVisible, !isClosing else { return }
+        isClosing = true
+        closeGeneration += 1
+        let gen = closeGeneration
+        if autoDismiss {
             lastAutoClosedAt = ContinuousClock.now
         }
         panelRootView?.stopAnimations()
         removeMonitors()
-        panel.orderOut(nil)
         setStatusButtonHighlighted(false)
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.closeGeneration == gen else { return }
+                self.isClosing = false
+                panel.orderOut(nil)
+                panel.alphaValue = 1
+            }
+        })
     }
 
     private func animateCardHeight(expanded: Bool, animated: Bool) {
