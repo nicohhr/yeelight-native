@@ -335,7 +335,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         glassContainerView?.appearance = appearance
         panelRootView?.updateShadowAppearance(isDark: isDark)
         if #available(macOS 26.0, *), let glass = glassContainerView as? NSGlassEffectView {
-            glass.tintColor = isDark ? NSColor(white: 0.14, alpha: 0.56) : nil
+            glass.tintColor = nil
         }
     }
 
@@ -525,7 +525,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             glass.appearance = appearance
             glass.cornerRadius = 22
             glass.style = .regular
-            glass.tintColor = isLight ? nil : NSColor(white: 0.14, alpha: 0.56)
+            glass.tintColor = nil
             glass.contentView = contentClipView
             glassContainer = glass
             radius = 22
@@ -603,7 +603,7 @@ private struct PopoverContentView: View {
     }
 
     private var secondaryInk: Color {
-        colorScheme == .dark ? Color.white.opacity(0.58) : Color.black.opacity(0.55)
+        colorScheme == .dark ? Color.white.opacity(0.68) : Color.black.opacity(0.55)
     }
 
     var body: some View {
