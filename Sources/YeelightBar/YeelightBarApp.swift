@@ -211,6 +211,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var vm: LightBarViewModel?
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var lastAutoClosedAt: ContinuousClock.Instant?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
@@ -233,7 +234,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(togglePanel(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.toolTip = "Yeelight Bar Pro"
         }
         self.statusItem = item
@@ -378,14 +379,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc private func togglePanel(_ sender: AnyObject?) {
         guard let panel else { return }
         if panel.isVisible {
-            closePanel()
+            closePanel(autoDismiss: false)
         } else {
+            // Belt-and-suspenders: if an outside-click/resignKey handler closed the panel
+            // moments ago on this same status-item click, stay closed instead of reopening.
+            if let lastAutoClosedAt,
+               ContinuousClock.now - lastAutoClosedAt < .milliseconds(250) {
+                self.lastAutoClosedAt = nil
+                setStatusButtonHighlighted(false)
+                return
+            }
             openPanel()
+        }
+    }
+
+    private func isMouseInsideStatusButton() -> Bool {
+        guard let button = statusItem?.button, let buttonWindow = button.window else { return false }
+        let rectInWindow = button.convert(button.bounds, to: nil)
+        let rectOnScreen = buttonWindow.convertToScreen(rectInWindow)
+        return rectOnScreen.contains(NSEvent.mouseLocation)
+    }
+
+    private func setStatusButtonHighlighted(_ highlighted: Bool) {
+        statusItem?.button?.highlight(highlighted)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let shouldHighlight = self.panel?.isVisible == true
+            self.statusItem?.button?.highlight(shouldHighlight)
         }
     }
 
     private func openPanel() {
         guard let panel, let button = statusItem?.button, let buttonWindow = button.window else { return }
+        lastAutoClosedAt = nil
         syncPanelAppearance()
         animateCardHeight(expanded: vm?.isColorExpanded ?? false, animated: false)
         let frame = computePanelFrame(anchorButton: button, anchorWindow: buttonWindow)
@@ -394,7 +420,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         panel.orderFrontRegardless()
         panel.makeKey()
         panel.makeFirstResponder(nil)
-        statusItem?.button?.highlight(true)
+        setStatusButtonHighlighted(true)
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.14
@@ -405,12 +431,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         installMonitors()
     }
 
-    private func closePanel() {
+    private func closePanel(autoDismiss: Bool = true) {
         guard let panel else { return }
+        if autoDismiss && panel.isVisible {
+            lastAutoClosedAt = ContinuousClock.now
+        }
         panelRootView?.stopAnimations()
         removeMonitors()
-        statusItem?.button?.highlight(false)
         panel.orderOut(nil)
+        setStatusButtonHighlighted(false)
     }
 
     private func animateCardHeight(expanded: Bool, animated: Bool) {
@@ -445,25 +474,29 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         removeMonitors()
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                self?.closePanel()
+                guard let self, !self.isMouseInsideStatusButton() else { return }
+                self.closePanel(autoDismiss: true)
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let panel = self.panel, panel.isVisible else { return event }
             if event.type == .keyDown && event.keyCode == 53 {
-                self.closePanel()
+                self.closePanel(autoDismiss: false)
                 return nil
             }
             if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                if self.isMouseInsideStatusButton() {
+                    return event
+                }
                 if event.window == panel, let glass = self.glassContainerView {
                     let pt = glass.convert(event.locationInWindow, from: nil)
                     if !glass.bounds.contains(pt) {
-                        self.closePanel()
+                        self.closePanel(autoDismiss: true)
                         return nil
                     }
                 } else if event.window != panel,
                           event.window != self.statusItem?.button?.window {
-                    self.closePanel()
+                    self.closePanel(autoDismiss: true)
                 }
             }
             return event
@@ -482,9 +515,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        // Keep panel open while its own native AppKit Menu is tracking, close when switching apps
+        // Keep panel open while its own native AppKit Menu is tracking, and let togglePanel
+        // handle clicks on the status bar button itself without closing-then-reopening.
+        guard !isMouseInsideStatusButton() else { return }
         if panel?.isVisible == true && NSApp.isActive == false {
-            closePanel()
+            closePanel(autoDismiss: true)
         }
     }
 
