@@ -14,6 +14,90 @@ struct YeelightBarMain {
     }
 }
 
+/// Transparent root container for the borderless Liquid Glass panel.
+/// Renders a rounded outer shadow masked outside the glass card so `p.hasShadow = false`
+/// avoids macOS 26's rectangular borderless-window shadow/stroke artifact at the corners.
+private final class GlassPanelRootView: NSView {
+    static let padLeft: CGFloat = 24
+    static let padRight: CGFloat = 24
+    static let padTop: CGFloat = 6
+    static let padBottom: CGFloat = 28
+
+    private let cornerRadius: CGFloat
+    private let shadowHostLayer = CALayer()
+    private let shadowCasterLayer = CALayer()
+    private let shadowMaskLayer = CAShapeLayer()
+
+    init(glassView: NSView, cornerRadius: CGFloat) {
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.masksToBounds = false
+
+        shadowHostLayer.masksToBounds = false
+        shadowMaskLayer.fillRule = .evenOdd
+        shadowHostLayer.mask = shadowMaskLayer
+
+        shadowCasterLayer.backgroundColor = NSColor.clear.cgColor
+        shadowCasterLayer.shadowColor = NSColor.black.cgColor
+        shadowCasterLayer.shadowOpacity = 0.28
+        shadowCasterLayer.shadowRadius = 14
+        shadowCasterLayer.shadowOffset = CGSize(width: 0, height: -6)
+        shadowHostLayer.addSublayer(shadowCasterLayer)
+        layer?.addSublayer(shadowHostLayer)
+
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
+        NSLayoutConstraint.activate([
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padLeft),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padRight),
+            glassView.topAnchor.constraint(equalTo: topAnchor, constant: Self.padTop),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.padBottom)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func updateShadowAppearance(isDark: Bool) {
+        shadowCasterLayer.shadowOpacity = isDark ? 0.44 : 0.24
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        shadowHostLayer.frame = bounds
+        shadowCasterLayer.frame = bounds
+        shadowMaskLayer.frame = bounds
+
+        let cardRect = NSRect(
+            x: Self.padLeft,
+            y: Self.padBottom,
+            width: max(0, bounds.width - Self.padLeft - Self.padRight),
+            height: max(0, bounds.height - Self.padTop - Self.padBottom)
+        )
+        let cardPath = CGPath(
+            roundedRect: cardRect,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+        shadowCasterLayer.shadowPath = cardPath
+
+        let cutout = CGMutablePath()
+        cutout.addRect(bounds)
+        cutout.addPath(cardPath)
+        shadowMaskLayer.path = cutout
+
+        CATransaction.commit()
+    }
+}
+
 /// Borderless keyable floating panel matching macOS 26/27 Control Center & Sound menu panels.
 private final class LiquidGlassPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -30,6 +114,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var panel: LiquidGlassPanel?
     private var hostingView: NSHostingView<PopoverContentView>?
     private var glassContainerView: NSView?
+    private var panelRootView: GlassPanelRootView?
     private var vm: LightBarViewModel?
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -78,28 +163,36 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         self.hostingView = host
 
         let initialSize = host.fittingSize
+        let initialOuterSize = NSSize(
+            width: ceil(initialSize.width) + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
+            height: ceil(initialSize.height) + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+        )
         let p = LiquidGlassPanel(
-            contentRect: NSRect(origin: .zero, size: initialSize),
+            contentRect: NSRect(origin: .zero, size: initialOuterSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        // Disable WindowServer's rectangular borderless shadow/stroke; GlassPanelRootView renders
+        // an exact rounded drop shadow masked cleanly outside the Liquid Glass card.
+        p.hasShadow = false
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.delegate = self
 
+        let glassView: NSView
+        let radius: CGFloat
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 22
             glass.style = .regular
             glass.contentView = host
-            p.contentView = glass
-            self.glassContainerView = glass
+            glassView = glass
+            radius = 22
         } else {
             let vfx = NSVisualEffectView()
             vfx.material = .popover
@@ -115,9 +208,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 host.topAnchor.constraint(equalTo: vfx.topAnchor),
                 host.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
             ])
-            p.contentView = vfx
-            self.glassContainerView = vfx
+            glassView = vfx
+            radius = 18
         }
+
+        let rootContainer = GlassPanelRootView(glassView: glassView, cornerRadius: radius)
+        p.contentView = rootContainer
+        self.glassContainerView = glassView
+        self.panelRootView = rootContainer
 
         self.panel = p
         syncPanelAppearance()
@@ -133,6 +231,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         panel?.appearance = appearance
         hostingView?.appearance = appearance
         glassContainerView?.appearance = appearance
+        panelRootView?.updateShadowAppearance(isDark: isDark)
         if #available(macOS 26.0, *), let glass = glassContainerView as? NSGlassEffectView {
             glass.tintColor = isDark ? NSColor(white: 0.14, alpha: 0.56) : nil
         }
@@ -210,6 +309,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func computePanelFrame(anchorButton: NSStatusBarButton, anchorWindow: NSWindow) -> NSRect {
         let size = hostingView?.fittingSize ?? NSSize(width: 336, height: 420)
+        let cardWidth = ceil(size.width)
+        let cardHeight = ceil(size.height)
         let buttonInWindow = anchorButton.convert(anchorButton.bounds, to: nil)
         let buttonOnScreen = anchorWindow.convertToScreen(buttonInWindow)
         let screenFrame = anchorWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -217,11 +318,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let margin: CGFloat = 8
         let gapBelowBar: CGFloat = 6
 
-        var x = buttonOnScreen.midX - size.width / 2
-        x = min(max(screenFrame.minX + margin, x), screenFrame.maxX - size.width - margin)
-        let y = buttonOnScreen.minY - size.height - gapBelowBar
+        var cardX = buttonOnScreen.midX - cardWidth / 2
+        cardX = min(max(screenFrame.minX + margin, cardX), screenFrame.maxX - cardWidth - margin)
+        let cardY = buttonOnScreen.minY - cardHeight - gapBelowBar
 
-        return NSRect(x: round(x), y: round(y), width: ceil(size.width), height: ceil(size.height))
+        return NSRect(
+            x: round(cardX - GlassPanelRootView.padLeft),
+            y: round(cardY - GlassPanelRootView.padBottom),
+            width: cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
+            height: cardHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+        )
     }
 
     private func installMonitors() {
@@ -237,10 +343,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 self.closePanel()
                 return nil
             }
-            if (event.type == .leftMouseDown || event.type == .rightMouseDown),
-               event.window != panel,
-               event.window != self.statusItem?.button?.window {
-                self.closePanel()
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                if event.window == panel, let glass = self.glassContainerView {
+                    let pt = glass.convert(event.locationInWindow, from: nil)
+                    if !glass.bounds.contains(pt) {
+                        self.closePanel()
+                        return nil
+                    }
+                } else if event.window != panel,
+                          event.window != self.statusItem?.button?.window {
+                    self.closePanel()
+                }
             }
             return event
         }
@@ -288,24 +401,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let contentSize = host.fittingSize
         host.frame = NSRect(origin: .zero, size: contentSize)
 
-        let pad: CGFloat = 24
-        let outerSize = NSSize(width: contentSize.width + pad * 2, height: contentSize.height + pad * 2)
+        let outerSize = NSSize(
+            width: ceil(contentSize.width) + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
+            height: ceil(contentSize.height) + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+        )
         let backdrop = NSView(frame: NSRect(origin: .zero, size: outerSize))
         backdrop.appearance = appearance
         backdrop.wantsLayer = true
         backdrop.layer?.backgroundColor = (isLight ? NSColor(white: 0.86, alpha: 1) : NSColor(red: 0.11, green: 0.115, blue: 0.135, alpha: 1)).cgColor
 
         let glassContainer: NSView
+        let radius: CGFloat
         if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView(frame: NSRect(x: pad, y: pad, width: contentSize.width, height: contentSize.height))
+            let glass = NSGlassEffectView()
             glass.appearance = appearance
             glass.cornerRadius = 22
             glass.style = .regular
             glass.tintColor = isLight ? nil : NSColor(white: 0.14, alpha: 0.56)
             glass.contentView = host
             glassContainer = glass
+            radius = 22
         } else {
-            let vfx = NSVisualEffectView(frame: NSRect(x: pad, y: pad, width: contentSize.width, height: contentSize.height))
+            let vfx = NSVisualEffectView()
             vfx.appearance = appearance
             vfx.material = .popover
             vfx.wantsLayer = true
@@ -313,8 +430,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             vfx.layer?.masksToBounds = true
             vfx.addSubview(host)
             glassContainer = vfx
+            radius = 18
         }
-        backdrop.addSubview(glassContainer)
+
+        let rootContainer = GlassPanelRootView(glassView: glassContainer, cornerRadius: radius)
+        rootContainer.frame = backdrop.bounds
+        rootContainer.updateShadowAppearance(isDark: !isLight)
+        backdrop.addSubview(rootContainer)
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: outerSize),
