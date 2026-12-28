@@ -146,3 +146,9 @@ Tests/             Unit tests and mock TCP/kqueue session tests (make test)
 ```
 
 Run tests locally with `make test` (or `YEELIGHT_LIVE_TEST=1 make test` to also run the opt-in hardware push-sync test against a bar on your LAN).
+
+## License
+
+[MIT](LICENSE)
+
+This is an unofficial project, not affiliated with or endorsed by Yeelight.
