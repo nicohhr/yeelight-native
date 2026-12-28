@@ -16,7 +16,7 @@ struct YeelightBarMain {
 
 /// Transparent root container for the borderless Liquid Glass panel.
 /// Keeps the card pinned to the top edge and smoothly grows/shrinks ONLY its bottom edge
-/// via a critically-damped spring on `CADisplayLink`—so the window never resizes,
+/// via a critically-damped spring on `CADisplayLink`, so the window never resizes,
 /// top controls never shift or flicker, and the rounded outer shadow stays locked at 120fps.
 private final class GlassPanelRootView: NSView {
     static let padLeft: CGFloat = 64
@@ -267,7 +267,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         self.collapsedCardHeight = collapsedHeight
 
         // Window stays fixed at the expanded outer size so expanding/collapsing never resizes
-        // or repositions the NSWindow—only the top-pinned Liquid Glass card grows smoothly downward.
+        // or repositions the NSWindow; only the top-pinned Liquid Glass card grows smoothly downward.
         let fixedOuterSize = NSSize(
             width: cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight,
             height: expandedHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom

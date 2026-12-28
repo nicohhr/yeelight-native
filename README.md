@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.png">
-    <img alt="yeelight-cli — CLI, macOS menu bar app, and agent skill for Yeelight Screen Light Bar Pro" src="assets/banner-dark.png" width="100%">
+    <img alt="yeelight-cli: CLI, macOS menu bar app, and agent skill for Yeelight Screen Light Bar Pro" src="assets/banner-dark.png" width="100%">
   </picture>
 </p>
 
@@ -16,7 +16,7 @@
 
 ---
 
-Local LAN control for the **Yeelight Screen Light Bar Pro (`lamp15`)**, written in Swift with zero external dependencies. Drives both independent lighting zones—the front tunable-white desk light (`2700–6500 K`) and the rear RGB ambient backlight—over TCP JSON-RPC without cloud round trips.
+Local LAN control for the **Yeelight Screen Light Bar Pro (`lamp15`)**, written in Swift with zero external dependencies. Drives both independent lighting zones (front tunable-white desk light at `2700–6500 K` and rear RGB ambient backlight) over TCP JSON-RPC without cloud round trips.
 
 | Component | Path | What it does |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ make install-skill  # -> ~/.agents/skills/yeelight/SKILL.md (override with SKILL
 ```
 
 Make sure `~/.local/bin` is on your `PATH` (or pass `PREFIX=/usr/local` to `make install-cli`).
-Open `/Applications/YeelightBar.app` to start the menu bar app—macOS will prompt once for Local Network access.
+Open `/Applications/YeelightBar.app` to start the menu bar app. macOS will prompt once for Local Network access.
 
 ## CLI
 

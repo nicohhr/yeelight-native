@@ -201,7 +201,7 @@ struct YeelightCLI {
                         } else {
                             summary.append("back off")
                         }
-                        print("\(preset.name.padding(toLength: 10, withPad: " ", startingAt: 0)) \(summary.joined(separator: " | "))  — \(preset.description)")
+                        print("\(preset.name.padding(toLength: 10, withPad: " ", startingAt: 0)) \(summary.joined(separator: " | "))  - \(preset.description)")
                     }
                 }
                 return
@@ -742,7 +742,7 @@ struct YeelightCLI {
 
     private static func printUsage(topic: String?) {
         print("""
-        yeelight \(cliVersion) — Control Yeelight Screen Light Bar Pro (front desk + rear RGB ambient)
+        yeelight \(cliVersion) - Control Yeelight Screen Light Bar Pro (front desk + rear RGB ambient)
 
         USAGE:
           yeelight <command> [options]

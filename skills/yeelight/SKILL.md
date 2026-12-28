@@ -9,7 +9,7 @@ Use the local `yeelight` CLI to inspect and control the Yeelight Screen Light Ba
 
 ## Hardware Model (Two Independent Zones)
 
-This monitor light bar has **two separate lights**—never confuse them:
+This monitor light bar has **two separate lights** (never confuse them):
 - **`front`** (alias `desk`): Front-facing desk light. **Tunable white only** (`2700–6500 K`) + brightness (`1–100%`). Does **not** support RGB colors.
 - **`back`** (aliases `ambient`, `rear`, `bg`): Rear wall-wash ambient light. Full **RGB hex / named color / HSV / 2-sector segments** + brightness (`1–100%`).
 
