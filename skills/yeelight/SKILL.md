@@ -9,7 +9,7 @@ Use the local `yeelight` CLI to inspect and control the Yeelight Screen Light Ba
 
 ## Hardware Model (Two Independent Zones)
 
-This monitor light bar has **two separate lights**—never confuse them:
+This monitor light bar has **two separate lights** (never confuse them):
 - **`front`** (alias `desk`): Front-facing desk light. **Tunable white only** (`2700–6500 K`) + brightness (`1–100%`). Does **not** support RGB colors.
 - **`back`** (aliases `ambient`, `rear`, `bg`): Rear wall-wash ambient light. Full **RGB hex / named color / HSV / 2-sector segments** + brightness (`1–100%`).
 
@@ -17,7 +17,7 @@ This monitor light bar has **two separate lights**—never confuse them:
 
 1. **Always pass `--json`** so responses and errors are structured JSON (`{"ok": true, ...}` or `{"ok": false, "error": {"code": "...", "message": "..."}}`).
 2. **Use `yeelight set` for multi-property changes.** Combining front and back changes in one `yeelight set ... --json` invocation reuses a single TCP connection, avoids Yeelight's ~60 commands/min rate limit, and returns the verified post-change state.
-3. **Auto-discovery is automatic.** You do not need to pass `--ip` unless the user explicitly gives one. The CLI caches the discovered device in `~/.config/yeelight-cli/config.json` and automatically rediscovers if the cached IP stops responding. If discovery fails (exit code `3`), run `yeelight discover --json` or ask the user to confirm Wi-Fi / LAN Control.
+3. **Auto-discovery is automatic.** You do not need to pass `--ip` unless the user explicitly gives one. The CLI caches the discovered device in `~/.config/yeelight-native/config.json` and automatically rediscovers if the cached IP stops responding. If discovery fails (exit code `3`), run `yeelight discover --json` or ask the user to confirm Wi-Fi / LAN Control.
 4. **Check state before relative or conditional edits** if unsure what is on: `yeelight status --json` returns `front.power`, `front.brightness`, `front.temperature`, `back.power`, `back.brightness`, and `back.color` (note: always read `front.power`, never `aggregate_power`, to know if the desk light is on).
 5. **Never run `yeelight save`** unless the user explicitly asks to overwrite the light's hardware power-on defaults.
 6. **Flags can go anywhere** before or after subcommands (`--json`, `--transition <ms>`, `--ip <addr>`, `--dry-run`).

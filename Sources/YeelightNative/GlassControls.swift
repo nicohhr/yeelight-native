@@ -132,6 +132,7 @@ struct GlassSlider: View {
         let width: CGFloat = isDragging ? 26 : Self.thumbWidth
         let height: CGFloat = isDragging ? 20 : Self.thumbHeight
 
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             Capsule(style: .continuous)
                 .fill(
@@ -168,26 +169,33 @@ struct GlassSlider: View {
                 )
                 .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isDragging)
         } else {
-            Capsule(style: .continuous)
-                .fill(Color.white)
-                .frame(width: width, height: height)
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark
-                                ? Color.black.opacity(0.28)
-                                : Color.black.opacity(0.16),
-                            lineWidth: 0.5
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14),
-                    radius: isDragging ? 2.4 : 1.5,
-                    x: 0,
-                    y: 0.75
-                )
-                .animation(.easeOut(duration: 0.14), value: isDragging)
+            fallbackThumb(width: width, height: height)
         }
+        #else
+        fallbackThumb(width: width, height: height)
+        #endif
+    }
+
+    private func fallbackThumb(width: CGFloat, height: CGFloat) -> some View {
+        Capsule(style: .continuous)
+            .fill(Color.white)
+            .frame(width: width, height: height)
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        colorScheme == .dark
+                            ? Color.black.opacity(0.28)
+                            : Color.black.opacity(0.16),
+                        lineWidth: 0.5
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14),
+                radius: isDragging ? 2.4 : 1.5,
+                x: 0,
+                y: 0.75
+            )
+            .animation(.easeOut(duration: 0.14), value: isDragging)
     }
 
     @ViewBuilder

@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "yeelight-cli",
+    name: "yeelight-native",
     platforms: [
         .macOS(.v14)
     ],
     products: [
         .library(name: "YeelightCore", targets: ["YeelightCore"]),
         .executable(name: "yeelight", targets: ["yeelight"]),
-        .executable(name: "YeelightBar", targets: ["YeelightBar"])
+        .executable(name: "YeelightNative", targets: ["YeelightNative"])
     ],
     targets: [
         .target(
@@ -22,9 +22,9 @@ let package = Package(
             path: "Sources/yeelight"
         ),
         .executableTarget(
-            name: "YeelightBar",
+            name: "YeelightNative",
             dependencies: ["YeelightCore"],
-            path: "Sources/YeelightBar"
+            path: "Sources/YeelightNative"
         ),
         .testTarget(
             name: "YeelightCoreTests",

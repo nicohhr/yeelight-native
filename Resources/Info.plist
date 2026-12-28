@@ -5,19 +5,19 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>YeelightBar</string>
+	<string>Yeelight Native</string>
 	<key>CFBundleExecutable</key>
-	<string>YeelightBar</string>
+	<string>YeelightNative</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.nicohhr.YeelightBar</string>
+	<string>com.nicohhr.YeelightNative</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>YeelightBar</string>
+	<string>YeelightNative</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>YeelightBar discovers and controls Yeelight light bars on your local Wi-Fi network.</string>
+	<string>Yeelight Native discovers and controls Yeelight light bars on your local Wi-Fi network.</string>
 </dict>
 </plist>

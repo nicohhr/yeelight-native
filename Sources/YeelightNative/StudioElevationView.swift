@@ -150,11 +150,11 @@ private struct StaticHardwareLayer: View {
             let barFill = Color(red: 0.239, green: 0.247, blue: 0.286)
             let barStroke = Color.white.opacity(0.22)
 
-            let counterWeight = Path(roundedRect: CGRect(x: 99, y: 46, width: 7, height: 22), cornerRadius: 3.5)
+            let counterWeight = Path(roundedRect: CGRect(x: 99, y: 48, width: 7, height: 20), cornerRadius: 3.5)
             ctx.fill(counterWeight, with: .color(barFill))
             ctx.stroke(counterWeight, with: .color(barStroke), lineWidth: 1)
 
-            let bracket = Path(roundedRect: CGRect(x: 102, y: 46, width: 16, height: 4.5), cornerRadius: 2)
+            let bracket = Path(roundedRect: CGRect(x: 102, y: 48, width: 15, height: 4.5), cornerRadius: 2)
             ctx.fill(bracket, with: .color(barFill))
             ctx.stroke(bracket, with: .color(barStroke), lineWidth: 1)
 
@@ -162,10 +162,14 @@ private struct StaticHardwareLayer: View {
             ctx.fill(head, with: .color(barFill))
             ctx.stroke(head, with: .color(barStroke), lineWidth: 1)
 
-            // Unlit diffuser rails
-            ctx.fill(Path(roundedRect: CGRect(x: 98.2, y: 49, width: 2, height: 9), cornerRadius: 1), with: .color(.white.opacity(0.20)))
+            // Unlit diffuser arcs on the cylindrical bar head itself:
+            // Rear RGB strip sits on the upper-back of the cylinder; front desk strip sits on the lower-front.
+            var backArc = Path()
+            backArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(200), endAngle: .degrees(256), clockwise: false)
+            ctx.stroke(backArc, with: .color(.white.opacity(0.24)), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+
             var frontArc = Path()
-            frontArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(28), endAngle: .degrees(114), clockwise: false)
+            frontArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(28), endAngle: .degrees(112), clockwise: false)
             ctx.stroke(frontArc, with: .color(.white.opacity(0.25)), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
         }
         .allowsHitTesting(false)
@@ -190,24 +194,47 @@ private struct DynamicOpticsCanvas: View {
                     layer.clip(to: roomClip)
                     layer.opacity = backAlpha
 
-                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 40, y: 50), rx: 156, ry: 124, color: backColor, peakAlpha: 0.30)
+                    // Broad ambient room bounce from the upper-rear wall wash
+                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 42, y: 34), rx: 148, ry: 110, color: backColor, peakAlpha: 0.28)
 
-                    var cone = Path()
-                    cone.move(to: CGPoint(x: 100, y: 53))
-                    cone.addLine(to: CGPoint(x: 40, y: 0))
-                    cone.addLine(to: CGPoint(x: 40, y: 124))
-                    cone.closeSubpath()
+                    // Outer ambient fan originating from the upper-rear diffuser of the cylindrical bar (114, 44),
+                    // angled back and slightly upward toward the wall while clearing the clamp behind the monitor.
+                    var outerBackCone = Path()
+                    outerBackCone.move(to: CGPoint(x: 116.5, y: 42.8))
+                    outerBackCone.addLine(to: CGPoint(x: 78, y: 0))
+                    outerBackCone.addLine(to: CGPoint(x: 40, y: 0))
+                    outerBackCone.addLine(to: CGPoint(x: 40, y: 98))
+                    outerBackCone.addLine(to: CGPoint(x: 113.0, y: 46.2))
+                    outerBackCone.closeSubpath()
                     layer.fill(
-                        cone,
+                        outerBackCone,
                         with: .linearGradient(
-                            Gradient(colors: [backColor.opacity(0.42), backColor.opacity(0.12)]),
-                            startPoint: CGPoint(x: 100, y: 54),
-                            endPoint: CGPoint(x: 40, y: 54)
+                            Gradient(colors: [backColor.opacity(0.42), backColor.opacity(0.10)]),
+                            startPoint: CGPoint(x: 114, y: 44),
+                            endPoint: CGPoint(x: 40, y: 34)
                         )
                     )
 
-                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 40, y: 54), rx: 54, ry: 80, color: backColor, peakAlpha: 0.85)
-                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 41.6, y: 54), rx: 3.2, ry: 64, color: backColor, peakAlpha: 1.0)
+                    // Core upward-rear beam axis directly out of the angled LED strip
+                    var innerBackCone = Path()
+                    innerBackCone.move(to: CGPoint(x: 115.8, y: 43.2))
+                    innerBackCone.addLine(to: CGPoint(x: 56, y: 0))
+                    innerBackCone.addLine(to: CGPoint(x: 40, y: 0))
+                    innerBackCone.addLine(to: CGPoint(x: 40, y: 70))
+                    innerBackCone.addLine(to: CGPoint(x: 113.4, y: 45.6))
+                    innerBackCone.closeSubpath()
+                    layer.fill(
+                        innerBackCone,
+                        with: .linearGradient(
+                            Gradient(colors: [backColor.opacity(0.32), backColor.opacity(0.0)]),
+                            startPoint: CGPoint(x: 114, y: 44),
+                            endPoint: CGPoint(x: 40, y: 28)
+                        )
+                    )
+
+                    // Wall graze hotspot positioned higher on the wall where the angled rear strip lands
+                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 40, y: 36), rx: 52, ry: 70, color: backColor, peakAlpha: 0.78)
+                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 41.4, y: 36), rx: 3.0, ry: 54, color: backColor, peakAlpha: 0.96)
                 }
             }
 
@@ -216,38 +243,39 @@ private struct DynamicOpticsCanvas: View {
                     layer.clip(to: roomClip)
                     layer.opacity = frontAlpha
 
+                    // Asymmetric front throw from the lower-front cylinder diffuser aimed at the keyboard area
                     var outerCone = Path()
-                    outerCone.move(to: CGPoint(x: 117, y: 50))
-                    outerCone.addLine(to: CGPoint(x: 123, y: 45))
-                    outerCone.addLine(to: CGPoint(x: 274, y: 140))
-                    outerCone.addLine(to: CGPoint(x: 128, y: 140))
+                    outerCone.move(to: CGPoint(x: 116.2, y: 52.8))
+                    outerCone.addLine(to: CGPoint(x: 122.8, y: 50.2))
+                    outerCone.addLine(to: CGPoint(x: 278, y: 140))
+                    outerCone.addLine(to: CGPoint(x: 132, y: 140))
                     outerCone.closeSubpath()
                     layer.fill(
                         outerCone,
                         with: .linearGradient(
                             Gradient(colors: [frontColor.opacity(0.44), frontColor.opacity(0.05)]),
-                            startPoint: CGPoint(x: 120, y: 48),
-                            endPoint: CGPoint(x: 204, y: 140)
+                            startPoint: CGPoint(x: 120, y: 51),
+                            endPoint: CGPoint(x: 208, y: 140)
                         )
                     )
 
                     var innerCone = Path()
-                    innerCone.move(to: CGPoint(x: 118, y: 50))
-                    innerCone.addLine(to: CGPoint(x: 122, y: 47))
-                    innerCone.addLine(to: CGPoint(x: 224, y: 140))
-                    innerCone.addLine(to: CGPoint(x: 146, y: 140))
+                    innerCone.move(to: CGPoint(x: 117.5, y: 52.4))
+                    innerCone.addLine(to: CGPoint(x: 121.8, y: 50.8))
+                    innerCone.addLine(to: CGPoint(x: 236, y: 140))
+                    innerCone.addLine(to: CGPoint(x: 158, y: 140))
                     innerCone.closeSubpath()
                     layer.fill(
                         innerCone,
                         with: .linearGradient(
                             Gradient(colors: [frontColor.opacity(0.34), frontColor.opacity(0.0)]),
-                            startPoint: CGPoint(x: 120, y: 48),
-                            endPoint: CGPoint(x: 182, y: 140)
+                            startPoint: CGPoint(x: 120, y: 51),
+                            endPoint: CGPoint(x: 204, y: 140)
                         )
                     )
 
-                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 196, y: 140), rx: 104, ry: 32, color: frontColor, peakAlpha: 0.24)
-                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 192, y: 140), rx: 76, ry: 5, color: frontColor, peakAlpha: 0.90)
+                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 204, y: 140), rx: 100, ry: 32, color: frontColor, peakAlpha: 0.24)
+                    drawEllipticalRadialGlow(in: &layer, center: CGPoint(x: 204, y: 140), rx: 74, ry: 5, color: frontColor, peakAlpha: 0.90)
                 }
             }
         }
@@ -293,11 +321,13 @@ private struct DynamicDiffusersCanvas: View {
         Canvas { ctx, size in
             ctx.scaleBy(x: size.width / 316.0, y: size.height / 172.0)
             if backLit {
-                ctx.fill(Path(roundedRect: CGRect(x: 98.2, y: 49, width: 2, height: 9), cornerRadius: 1), with: .color(backColor))
+                var backArc = Path()
+                backArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(200), endAngle: .degrees(256), clockwise: false)
+                ctx.stroke(backArc, with: .color(backColor), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
             }
             if frontLit {
                 var frontArc = Path()
-                frontArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(28), endAngle: .degrees(114), clockwise: false)
+                frontArc.addArc(center: CGPoint(x: 118, y: 48), radius: 5.5, startAngle: .degrees(28), endAngle: .degrees(112), clockwise: false)
                 ctx.stroke(frontArc, with: .color(frontColor), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
             }
         }
