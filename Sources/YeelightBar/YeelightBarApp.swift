@@ -227,6 +227,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             NSApplication.shared.terminate(nil)
             return
         }
+        if let idx = args.firstIndex(of: "--render-showcase"), idx + 1 < args.count {
+            let outputPath = args[idx + 1]
+            let isLight = args.contains("--light")
+            let deskOn = !args.contains("--desk-off")
+            let expandColor = args.contains("--expand-color")
+            renderShowcase(to: outputPath, isLight: isLight, deskOn: deskOn, expandColor: expandColor)
+            return
+        }
 
         let viewModel = LightBarViewModel(autoConnect: true)
         self.vm = viewModel
@@ -559,6 +567,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     // MARK: - Visual Verification Snapshot
 
+    private func applyPreviewBackColor(_ hex: String, to vm: LightBarViewModel) {
+        guard let rgb = YeelightCore.RGBColor(hexOrName: hex) else { return }
+        vm.backHex = rgb.hexString
+        let hsv = rgb.hsv
+        if hsv.saturation > 0 {
+            vm.backHue = Double(hsv.hue)
+        }
+        vm.backSaturation = Double(hsv.saturation)
+    }
+
     private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool, whiteBg: Bool = false) {
         let previewVM = LightBarViewModel(autoConnect: false)
         previewVM.connection = .connected(
@@ -570,7 +588,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         previewVM.backOn = true
         previewVM.backBrightness = 72
         previewVM.isColorExpanded = expandColor
-        previewVM.selectBackHex(deskOn ? "#bd93f9" : "#a2d399", immediate: false)
+        applyPreviewBackColor(deskOn ? "#bd93f9" : "#a2d399", to: previewVM)
 
         let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
         let content = PopoverContentView(vm: previewVM, onToggleColorExpanded: { _ in })
@@ -657,6 +675,328 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: path))
             }
+        }
+    }
+
+    private var showcaseWindow: NSWindow?
+
+    /// Renders a live WindowServer-composited desktop showcase pane (abstract macOS wallpaper +
+    /// menu bar with highlighted dynamic YeelightBar icon + real `NSGlassEffectView` Liquid Glass panel)
+    /// and captures it cleanly via `screencapture -l`.
+    private func renderShowcase(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool) {
+        let previewVM = LightBarViewModel(autoConnect: false)
+        previewVM.connection = .connected(
+            YeelightDevice(id: "0x0000000001234567", ip: "192.168.1.42", model: "lamp15", firmware: "38")
+        )
+        previewVM.frontOn = deskOn
+        previewVM.frontBrightness = 80
+        previewVM.frontTemperature = 4000
+        previewVM.backOn = true
+        previewVM.backBrightness = 72
+        previewVM.isColorExpanded = expandColor
+        applyPreviewBackColor(deskOn ? "#bd93f9" : "#a2d399", to: previewVM)
+
+        let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        let content = PopoverContentView(vm: previewVM, onToggleColorExpanded: { _ in })
+            .environment(\.colorScheme, isLight ? .light : .dark)
+
+        let host = NSHostingView(rootView: content)
+        host.translatesAutoresizingMaskIntoConstraints = false
+        host.appearance = appearance
+        let fullSize = host.fittingSize
+        let cardWidth = ceil(fullSize.width)
+        let expandedHeight = ceil(fullSize.height)
+        let cardHeight = expandColor
+            ? expandedHeight
+            : max(200, expandedHeight - PopoverContentView.colorDrawerDelta)
+
+        let paneSize = NSSize(width: 444, height: 652)
+        let menuBarHeight: CGFloat = 28
+        let cardGapBelowBar: CGFloat = 8
+        let cardRightMargin: CGFloat = 22
+        let cardX = paneSize.width - cardRightMargin - cardWidth
+        let cardTopY = paneSize.height - menuBarHeight - cardGapBelowBar
+
+        var renderedIcon: NSImage?
+        appearance?.performAsCurrentDrawingAppearance {
+            renderedIcon = MenuBarIconRenderer.render(
+                connected: true,
+                frontOn: deskOn,
+                backOn: true,
+                backRGB: previewVM.backRGB
+            )
+        }
+        let menuBarIcon = renderedIcon ?? MenuBarIconRenderer.render(
+            connected: true,
+            frontOn: deskOn,
+            backOn: true,
+            backRGB: previewVM.backRGB
+        )
+
+        let desktopBackdrop = NSHostingView(
+            rootView: ShowcaseDesktopBackdrop(
+                isLight: isLight,
+                menuBarHeight: menuBarHeight,
+                statusIcon: menuBarIcon
+            )
+            .environment(\.colorScheme, isLight ? .light : .dark)
+        )
+        desktopBackdrop.frame = NSRect(origin: .zero, size: paneSize)
+        desktopBackdrop.appearance = appearance
+
+        let contentClipView = NSView()
+        contentClipView.wantsLayer = true
+        contentClipView.layer?.masksToBounds = true
+        contentClipView.layer?.backgroundColor = NSColor.clear.cgColor
+        contentClipView.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: contentClipView.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: contentClipView.trailingAnchor),
+            host.topAnchor.constraint(equalTo: contentClipView.topAnchor)
+        ])
+
+        let glassContainer: NSView
+        let radius: CGFloat
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.appearance = appearance
+            glass.cornerRadius = 22
+            glass.style = .regular
+            glass.tintColor = nil
+            glass.contentView = contentClipView
+            glassContainer = glass
+            radius = 22
+        } else {
+            glassContainer = makeFallbackVisualEffectView(wrapping: contentClipView, appearance: appearance)
+            radius = 18
+        }
+        #else
+        glassContainer = makeFallbackVisualEffectView(wrapping: contentClipView, appearance: appearance)
+        radius = 18
+        #endif
+
+        let rootContainer = GlassPanelRootView(
+            glassView: glassContainer,
+            cornerRadius: radius,
+            initialHeight: cardHeight
+        )
+        let overlayWidth = cardWidth + GlassPanelRootView.padLeft + GlassPanelRootView.padRight
+        let overlayHeight = cardHeight + GlassPanelRootView.padTop + GlassPanelRootView.padBottom
+        rootContainer.frame = NSRect(
+            x: cardX - GlassPanelRootView.padLeft,
+            y: cardTopY + GlassPanelRootView.padTop - overlayHeight,
+            width: overlayWidth,
+            height: overlayHeight
+        )
+        rootContainer.appearance = appearance
+        rootContainer.updateShadowAppearance(isDark: !isLight)
+
+        let container = NSView(frame: NSRect(origin: .zero, size: paneSize))
+        container.appearance = appearance
+        container.wantsLayer = true
+        container.addSubview(desktopBackdrop)
+        container.addSubview(rootContainer)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 120, y: 120), size: paneSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = appearance
+        window.isOpaque = true
+        window.backgroundColor = isLight ? .white : .black
+        window.hasShadow = false
+        window.contentView = container
+        window.orderBack(nil)
+        window.displayIfNeeded()
+        container.layoutSubtreeIfNeeded()
+        self.showcaseWindow = window
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", path]
+            try? proc.run()
+            proc.waitUntilExit()
+            window.orderOut(nil)
+            NSApplication.shared.terminate(nil)
+        }
+    }
+}
+
+private struct ShowcaseDesktopBackdrop: View {
+    let isLight: Bool
+    let menuBarHeight: CGFloat
+    let statusIcon: NSImage
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            wallpaperLayer
+
+            // Realistic macOS menu bar strip across the top
+            HStack(spacing: 11) {
+                Spacer()
+
+                Image(systemName: "wifi")
+                    .font(.system(size: 12.5, weight: .medium))
+
+                Image(systemName: "battery.100percent")
+                    .font(.system(size: 13.5, weight: .regular))
+
+                // Highlighted active YeelightBar status item pill
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isLight ? Color.black.opacity(0.11) : Color.white.opacity(0.22))
+                        .frame(width: 34, height: 22)
+
+                    Image(nsImage: statusIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 22, height: 16)
+                }
+
+                Image(systemName: "switch.2")
+                    .font(.system(size: 12.5, weight: .medium))
+
+                Text("Sun 9:41 PM")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(isLight ? Color.black.opacity(0.86) : Color.white.opacity(0.92))
+            .padding(.horizontal, 14)
+            .frame(height: menuBarHeight)
+            .frame(maxWidth: .infinity)
+            .background(
+                ZStack(alignment: .bottom) {
+                    Rectangle()
+                        .fill(isLight ? Color.white.opacity(0.46) : Color.black.opacity(0.30))
+                    Rectangle()
+                        .fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10))
+                        .frame(height: 0.5)
+                }
+            )
+        }
+        .clipped()
+    }
+
+    @ViewBuilder
+    private var wallpaperLayer: some View {
+        ZStack {
+            // Base rich twilight / alpine silk backdrop
+            LinearGradient(
+                colors: isLight
+                    ? [
+                        Color(red: 0.72, green: 0.83, blue: 0.96),
+                        Color(red: 0.84, green: 0.88, blue: 0.95),
+                        Color(red: 0.96, green: 0.89, blue: 0.84)
+                    ]
+                    : [
+                        Color(red: 0.08, green: 0.11, blue: 0.22),
+                        Color(red: 0.14, green: 0.13, blue: 0.27),
+                        Color(red: 0.07, green: 0.16, blue: 0.24)
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            // Sweeping organic light ribbons behind the panel so NSGlassEffectView's Liquid Glass
+            // lensing, blur, and specular rim refraction are unmistakably visible.
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+
+                // Ribbon 1: sweeping diagonal luminous band
+                var ribbon1 = Path()
+                ribbon1.move(to: CGPoint(x: -40, y: h * 0.28))
+                ribbon1.addCurve(
+                    to: CGPoint(x: w + 40, y: h * 0.62),
+                    control1: CGPoint(x: w * 0.30, y: h * 0.10),
+                    control2: CGPoint(x: w * 0.66, y: h * 0.78)
+                )
+                ribbon1.addLine(to: CGPoint(x: w + 40, y: h * 0.88))
+                ribbon1.addCurve(
+                    to: CGPoint(x: -40, y: h * 0.56),
+                    control1: CGPoint(x: w * 0.62, y: h * 1.02),
+                    control2: CGPoint(x: w * 0.28, y: h * 0.36)
+                )
+                ribbon1.closeSubpath()
+
+                ctx.fill(
+                    ribbon1,
+                    with: .linearGradient(
+                        Gradient(colors: isLight
+                            ? [
+                                Color(red: 0.45, green: 0.66, blue: 0.98).opacity(0.62),
+                                Color(red: 0.74, green: 0.56, blue: 0.96).opacity(0.55),
+                                Color(red: 0.99, green: 0.72, blue: 0.52).opacity(0.62)
+                            ]
+                            : [
+                                Color(red: 0.20, green: 0.48, blue: 0.78).opacity(0.70),
+                                Color(red: 0.55, green: 0.34, blue: 0.82).opacity(0.68),
+                                Color(red: 0.90, green: 0.52, blue: 0.28).opacity(0.62)
+                            ]
+                        ),
+                        startPoint: CGPoint(x: 0, y: h * 0.2),
+                        endPoint: CGPoint(x: w, y: h * 0.85)
+                    )
+                )
+
+                // Ribbon 2: crisper counter-curve crossing upper-left to lower-right
+                var ribbon2 = Path()
+                ribbon2.move(to: CGPoint(x: -30, y: h * 0.72))
+                ribbon2.addCurve(
+                    to: CGPoint(x: w + 30, y: h * 0.16),
+                    control1: CGPoint(x: w * 0.36, y: h * 0.82),
+                    control2: CGPoint(x: w * 0.60, y: h * 0.22)
+                )
+                ribbon2.addLine(to: CGPoint(x: w + 30, y: h * 0.34))
+                ribbon2.addCurve(
+                    to: CGPoint(x: -30, y: h * 0.90),
+                    control1: CGPoint(x: w * 0.64, y: h * 0.42),
+                    control2: CGPoint(x: w * 0.38, y: h * 0.96)
+                )
+                ribbon2.closeSubpath()
+
+                ctx.fill(
+                    ribbon2,
+                    with: .linearGradient(
+                        Gradient(colors: isLight
+                            ? [
+                                Color(red: 0.36, green: 0.78, blue: 0.74).opacity(0.45),
+                                Color(red: 0.52, green: 0.68, blue: 0.98).opacity(0.48),
+                                Color(red: 0.98, green: 0.78, blue: 0.58).opacity(0.42)
+                            ]
+                            : [
+                                Color(red: 0.14, green: 0.62, blue: 0.68).opacity(0.55),
+                                Color(red: 0.32, green: 0.42, blue: 0.86).opacity(0.50),
+                                Color(red: 0.86, green: 0.44, blue: 0.56).opacity(0.46)
+                            ]
+                        ),
+                        startPoint: CGPoint(x: 0, y: h * 0.8),
+                        endPoint: CGPoint(x: w, y: h * 0.2)
+                    )
+                )
+
+                // Soft luminous bloom near bottom-left for glass edge contrast
+                let bloomRect = CGRect(x: -60, y: h * 0.55, width: w * 0.75, height: h * 0.55)
+                ctx.fill(
+                    Path(ellipseIn: bloomRect),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            (isLight
+                                ? Color(red: 1.0, green: 0.84, blue: 0.62).opacity(0.55)
+                                : Color(red: 0.96, green: 0.62, blue: 0.32).opacity(0.36)),
+                            Color.clear
+                        ]),
+                        center: CGPoint(x: bloomRect.midX, y: bloomRect.midY),
+                        startRadius: 0,
+                        endRadius: w * 0.42
+                    )
+                )
+            }
+            .blur(radius: 18)
         }
     }
 }
