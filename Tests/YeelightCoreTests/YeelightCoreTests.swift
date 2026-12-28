@@ -449,7 +449,7 @@ struct YeelightCoreTests {
     @Test("ConfigStore saves and loads config round-trip using a temporary path")
     func configStoreRoundTrip() throws {
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yeelight-cli-tests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("yeelight-native-tests-\(UUID().uuidString)", isDirectory: true)
         let configFile = tempDir.appendingPathComponent("config.json")
         defer { try? FileManager.default.removeItem(at: tempDir) }
 

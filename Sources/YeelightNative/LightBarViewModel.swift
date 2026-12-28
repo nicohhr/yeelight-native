@@ -218,7 +218,7 @@ final class LightBarViewModel {
             }
             refreshLaunchAtLoginStatus()
         } catch {
-            lastError = "Launch at Login requires running from YeelightBar.app."
+            lastError = "Launch at Login requires running from YeelightNative.app."
         }
     }
 

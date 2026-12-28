@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 APP_DIR ?= /Applications
 SKILL_DIR ?= $(HOME)/.agents/skills/yeelight
-APP_BUNDLE := .build/YeelightBar.app
+APP_BUNDLE := .build/YeelightNative.app
 ICONSET_DIR := .build/AppIcon.iconset
 
 .PHONY: build release test app install-cli install-app install-skill install-all clean
@@ -16,17 +16,17 @@ test:
 	swift test
 
 app:
-	swift build -c release --product YeelightBar
+	swift build -c release --product YeelightNative
 	rm -rf "$(APP_BUNDLE)"
 	mkdir -p "$(APP_BUNDLE)/Contents/MacOS" "$(APP_BUNDLE)/Contents/Resources"
 	BIN_DIR="$$(swift build -c release --show-bin-path)"; \
-	install -m 755 "$$BIN_DIR/YeelightBar" "$(APP_BUNDLE)/Contents/MacOS/YeelightBar"
+	install -m 755 "$$BIN_DIR/YeelightNative" "$(APP_BUNDLE)/Contents/MacOS/YeelightNative"
 	cp Resources/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
 	@if xcrun --find actool >/dev/null 2>&1 && xcrun actool Resources/AppIcon.icon \
 		--compile "$(APP_BUNDLE)/Contents/Resources" \
 		--output-format human-readable-text \
 		--notices --warnings --errors \
-		--output-partial-info-plist .build/yeelightbar-icon-partial.plist \
+		--output-partial-info-plist .build/yeelightnative-icon-partial.plist \
 		--app-icon AppIcon \
 		--include-all-app-icons \
 		--enable-on-demand-resources NO \
@@ -63,8 +63,8 @@ install-cli:
 
 install-app: app
 	mkdir -p "$(APP_DIR)"
-	rm -rf "$(APP_DIR)/YeelightBar.app"
-	cp -R "$(APP_BUNDLE)" "$(APP_DIR)/YeelightBar.app"
+	rm -rf "$(APP_DIR)/YeelightNative.app"
+	cp -R "$(APP_BUNDLE)" "$(APP_DIR)/YeelightNative.app"
 
 install-skill:
 	mkdir -p "$(SKILL_DIR)"
@@ -74,4 +74,4 @@ install-all: install-cli install-app install-skill
 
 clean:
 	swift package clean
-	rm -rf "$(APP_BUNDLE)" .build/yeelightbar-icon-partial.plist "$(ICONSET_DIR)"
+	rm -rf "$(APP_BUNDLE)" .build/yeelightnative-icon-partial.plist "$(ICONSET_DIR)"

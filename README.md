@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.png">
-    <img alt="yeelight-cli: CLI, macOS menu bar app, and agent skill for Yeelight Screen Light Bar Pro" src="assets/banner-dark.png" width="100%">
+    <img alt="yeelight-native: CLI, macOS menu bar app, and agent skill for Yeelight Screen Light Bar Pro" src="assets/banner-dark.png" width="100%">
   </picture>
 </p>
 
@@ -21,7 +21,7 @@ Local LAN control for the **Yeelight Screen Light Bar Pro (`lamp15`)**, written 
 | Component | Path | What it does |
 | --- | --- | --- |
 | **`yeelight`** | `Sources/yeelight` | Native CLI with `--json`, one-shot multi-zone `set`, relative edits, presets, `--dry-run`, and `schema` |
-| **`YeelightBar.app`** | `Sources/YeelightBar` | macOS menu bar app (`LSUIElement`) with interactive elevation preview, dual-zone controls, and live two-way sync |
+| **`YeelightNative.app`** | `Sources/YeelightNative` | macOS menu bar app (`LSUIElement`) with interactive elevation preview, dual-zone controls, and live two-way sync |
 | **`YeelightCore`** | `Sources/YeelightCore` | Swift library for SSDP/port-55443 discovery, cached config, persistent `kqueue` TCP sessions, and command builders |
 | **Agent Skill** | `skills/yeelight/SKILL.md` | Drop-in instructions teaching AI coding agents how to inspect and control the bar via `yeelight --json` |
 
@@ -31,7 +31,7 @@ Local LAN control for the **Yeelight Screen Light Bar Pro (`lamp15`)**, written 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/app-preview-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/app-preview-light.png">
-    <img alt="YeelightBar menu bar panel showing ambient-only mode and expanded dual-zone RGB color picker" src="assets/app-preview-dark.png" width="100%">
+    <img alt="Yeelight Native menu bar panel showing ambient-only mode and expanded dual-zone RGB color picker" src="assets/app-preview-dark.png" width="100%">
   </picture>
 </p>
 
@@ -49,8 +49,8 @@ Local LAN control for the **Yeelight Screen Light Bar Pro (`lamp15`)**, written 
 ## Install
 
 ```bash
-git clone https://github.com/nicohhr/yeelight-cli.git
-cd yeelight-cli
+git clone https://github.com/nicohhr/yeelight-native.git
+cd yeelight-native
 
 # Install CLI, menu bar app, and agent skill
 make install-all
@@ -60,16 +60,16 @@ Or install only what you need:
 
 ```bash
 make install-cli    # -> ~/.local/bin/yeelight (override with PREFIX=/usr/local)
-make install-app    # -> /Applications/YeelightBar.app (override with APP_DIR=...)
+make install-app    # -> /Applications/YeelightNative.app (override with APP_DIR=...)
 make install-skill  # -> ~/.agents/skills/yeelight/SKILL.md (override with SKILL_DIR=...)
 ```
 
 Make sure `~/.local/bin` is on your `PATH` (or pass `PREFIX=/usr/local` to `make install-cli`).
-Open `/Applications/YeelightBar.app` to start the menu bar app. macOS will prompt once for Local Network access.
+Open `/Applications/YeelightNative.app` to start the menu bar app. macOS will prompt once for Local Network access.
 
 ## CLI
 
-The CLI discovers the light bar automatically on first run and caches it in `~/.config/yeelight-cli/config.json` (or `$XDG_CONFIG_HOME/yeelight-cli/config.json`). If its DHCP IP changes, it rediscovers automatically. You can also target an explicit address via `--ip <addr>` or `YEELIGHT_IP`.
+The CLI discovers the light bar automatically on first run and caches it in `~/.config/yeelight-native/config.json` (or `$XDG_CONFIG_HOME/yeelight-native/config.json`). If its DHCP IP changes, it rediscovers automatically. You can also target an explicit address via `--ip <addr>` or `YEELIGHT_IP`.
 
 ```bash
 # Discover and inspect
@@ -137,12 +137,12 @@ yeelight schema
 
 ```text
 Sources/
-  YeelightCore/   LAN SSDP + port-55443 discovery, TCP JSON-RPC client, kqueue live session, presets
-  yeelight/       CLI argument parser, declarative command builder, JSON output envelopes
-  YeelightBar/    Menu bar app, side-elevation Canvas renderer, sliders, 2D color field
-Resources/        Info.plist and adaptive Light/Dark AppIcon.icon bundle
-skills/yeelight/  Agent skill definition (SKILL.md)
-Tests/            Unit tests and mock TCP/kqueue session tests (make test)
+  YeelightCore/    LAN SSDP + port-55443 discovery, TCP JSON-RPC client, kqueue live session, presets
+  yeelight/        CLI argument parser, declarative command builder, JSON output envelopes
+  YeelightNative/  Menu bar app, side-elevation Canvas renderer, sliders, 2D color field
+Resources/         Info.plist and adaptive Light/Dark AppIcon.icon bundle
+skills/yeelight/   Agent skill definition (SKILL.md)
+Tests/             Unit tests and mock TCP/kqueue session tests (make test)
 ```
 
 Run tests locally with `make test` (or `YEELIGHT_LIVE_TEST=1 make test` to also run the opt-in hardware push-sync test against a bar on your LAN).

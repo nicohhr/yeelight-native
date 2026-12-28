@@ -24,7 +24,7 @@ public struct ConfigStore: Sendable {
                 base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config", isDirectory: true)
             }
             self.fileURL = base
-                .appendingPathComponent("yeelight-cli", isDirectory: true)
+                .appendingPathComponent("yeelight-native", isDirectory: true)
                 .appendingPathComponent("config.json")
         }
     }

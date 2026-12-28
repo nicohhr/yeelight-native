@@ -4,7 +4,7 @@ import SwiftUI
 import YeelightCore
 
 @main
-struct YeelightBarMain {
+struct YeelightNativeMain {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -681,7 +681,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var showcaseWindow: NSWindow?
 
     /// Renders a live WindowServer-composited desktop showcase pane (abstract macOS wallpaper +
-    /// menu bar with highlighted dynamic YeelightBar icon + real `NSGlassEffectView` Liquid Glass panel)
+    /// menu bar with highlighted dynamic Yeelight Native icon + real `NSGlassEffectView` Liquid Glass panel)
     /// and captures it cleanly via `screencapture -l`.
     private func renderShowcase(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool) {
         let previewVM = LightBarViewModel(autoConnect: false)
@@ -845,7 +845,7 @@ private struct ShowcaseDesktopBackdrop: View {
                 Image(systemName: "battery.100percent")
                     .font(.system(size: 13.5, weight: .regular))
 
-                // Highlighted active YeelightBar status item pill
+                // Highlighted active Yeelight Native status item pill
                 ZStack {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(isLight ? Color.black.opacity(0.11) : Color.white.opacity(0.22))
@@ -1110,7 +1110,7 @@ private struct PopoverContentView: View {
                         )
                     )
                     Divider()
-                    Button("Quit YeelightBar") {
+                    Button("Quit Yeelight Native") {
                         NSApplication.shared.terminate(nil)
                     }
                 } label: {
