@@ -30,19 +30,19 @@ struct YeelightCoreTests {
         let raw = """
         HTTP/1.1 200 OK\r
         Cache-Control: max-age=3600\r
-        Location: yeelight://192.168.100.17:55443\r
+        Location: yeelight://192.0.2.15:55443\r
         Server: POSIX UPnP/1.0 YGLC/1\r
-        id: 0x00000000305a6ef0\r
+        id: 0x0000000001234567\r
         model: lamp15\r
         fw_ver: 38\r
         support: get_prop set_power bg_set_power set_segment_rgb\r
         name: \r
         """
-        let dev = YeelightDiscovery.parseSSDPResponse(raw, fallbackIP: "192.168.100.17")
+        let dev = YeelightDiscovery.parseSSDPResponse(raw, fallbackIP: "192.0.2.15")
         #expect(dev != nil)
-        #expect(dev?.ip == "192.168.100.17")
+        #expect(dev?.ip == "192.0.2.15")
         #expect(dev?.port == 55443)
-        #expect(dev?.id == "0x00000000305a6ef0")
+        #expect(dev?.id == "0x0000000001234567")
         #expect(dev?.model == "lamp15")
         #expect(dev?.firmware == "38")
         #expect(dev?.supportsBacklight == true)
@@ -51,13 +51,13 @@ struct YeelightCoreTests {
 
     @Test("lamp15 status parsing separates main_power from aggregate power")
     func lamp15StatusParsing() {
-        // Real response captured from user's lamp15: aggregate power=on, main_power=off, bg_power=on
+        // Captured response from a lamp15: aggregate power=on, main_power=off, bg_power=on
         let values = [
             "on", "off", "1", "3800", "2",
             "on", "95", "1", "10671001", "4220", "", "",
             "", "lamp15", "38", "1", "2"
         ]
-        let base = YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17")
+        let base = YeelightDevice(id: "0x0000000001234567", ip: "192.0.2.15")
         let state = YeelightProtocol.parseStatus(values: values, baseDevice: base)
         #expect(state.aggregatePower == .on)
         #expect(state.front.power == .off)
@@ -381,8 +381,8 @@ struct YeelightCoreTests {
     @Test("YeelightProtocol.apply(notification:to:) updates pushed fields without clobbering untouched state")
     func applyPropsNotification() {
         let device = YeelightDevice(
-            id: "0x00000000305a6ef0",
-            ip: "192.168.100.17",
+            id: "0x0000000001234567",
+            ip: "192.0.2.15",
             port: 55443,
             model: "lamp15",
             firmware: "38",
@@ -446,9 +446,9 @@ struct YeelightCoreTests {
         #expect(afterBack.aggregatePower == .on)
     }
 
-    @Test("ConfigStore saves and loads config round-trip using a temporary path in /tmp")
+    @Test("ConfigStore saves and loads config round-trip using a temporary path")
     func configStoreRoundTrip() throws {
-        let tempDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("yeelight-cli-tests-\(UUID().uuidString)", isDirectory: true)
         let configFile = tempDir.appendingPathComponent("config.json")
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -459,8 +459,8 @@ struct YeelightCoreTests {
         #expect(store.load() == YeelightConfig())
 
         let device = YeelightDevice(
-            id: "0x00000000305a6ef0",
-            ip: "192.168.100.17",
+            id: "0x0000000001234567",
+            ip: "192.0.2.15",
             port: 55443,
             model: "lamp15",
             firmware: "38",
@@ -478,8 +478,8 @@ struct YeelightCoreTests {
 
         // saveDefaultDevice updates defaultDevice and records a discovery timestamp
         let updatedDevice = YeelightDevice(
-            id: "0x00000000305a6ef0",
-            ip: "192.168.100.25",
+            id: "0x0000000001234567",
+            ip: "192.0.2.25",
             port: 55443,
             model: "lamp15",
             firmware: "39"

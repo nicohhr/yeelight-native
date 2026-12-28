@@ -184,7 +184,7 @@ private final class GlassPanelRootView: NSView {
     }
 }
 
-/// Borderless keyable floating panel matching macOS 26/27 Control Center & Sound menu panels.
+/// Borderless keyable floating panel matching macOS Control Center & Sound menu panels.
 private final class LiquidGlassPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -305,6 +305,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
         let glassView: NSView
         let radius: CGFloat
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 22
@@ -313,24 +314,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             glassView = glass
             radius = 22
         } else {
-            let vfx = NSVisualEffectView()
-            vfx.material = .popover
-            vfx.blendingMode = .behindWindow
-            vfx.state = .active
-            vfx.wantsLayer = true
-            vfx.layer?.cornerRadius = 18
-            vfx.layer?.masksToBounds = true
-            contentClipView.translatesAutoresizingMaskIntoConstraints = false
-            vfx.addSubview(contentClipView)
-            NSLayoutConstraint.activate([
-                contentClipView.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
-                contentClipView.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
-                contentClipView.topAnchor.constraint(equalTo: vfx.topAnchor),
-                contentClipView.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
-            ])
+            let vfx = makeFallbackVisualEffectView(wrapping: contentClipView)
             glassView = vfx
             radius = 18
         }
+        #else
+        let vfx = makeFallbackVisualEffectView(wrapping: contentClipView)
+        glassView = vfx
+        radius = 18
+        #endif
 
         let initialCardHeight = viewModel.isColorExpanded ? expandedHeight : collapsedHeight
         let rootContainer = GlassPanelRootView(
@@ -357,9 +349,33 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         hostingView?.appearance = appearance
         glassContainerView?.appearance = appearance
         panelRootView?.updateShadowAppearance(isDark: isDark)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = glassContainerView as? NSGlassEffectView {
             glass.tintColor = nil
         }
+        #endif
+    }
+
+    private func makeFallbackVisualEffectView(wrapping content: NSView, appearance: NSAppearance? = nil) -> NSVisualEffectView {
+        let vfx = NSVisualEffectView()
+        if let appearance {
+            vfx.appearance = appearance
+        }
+        vfx.material = .popover
+        vfx.blendingMode = .behindWindow
+        vfx.state = .active
+        vfx.wantsLayer = true
+        vfx.layer?.cornerRadius = 18
+        vfx.layer?.masksToBounds = true
+        content.translatesAutoresizingMaskIntoConstraints = false
+        vfx.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
+            content.topAnchor.constraint(equalTo: vfx.topAnchor),
+            content.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
+        ])
+        return vfx
     }
 
     private func observeMenuBarIcon() {
@@ -546,7 +562,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private func renderSnapshot(to path: String, isLight: Bool, deskOn: Bool, expandColor: Bool, whiteBg: Bool = false) {
         let previewVM = LightBarViewModel(autoConnect: false)
         previewVM.connection = .connected(
-            YeelightDevice(id: "0x00000000305a6ef0", ip: "192.168.100.17", model: "lamp15", firmware: "38")
+            YeelightDevice(id: "0x0000000001234567", ip: "192.168.1.42", model: "lamp15", firmware: "38")
         )
         previewVM.frontOn = deskOn
         previewVM.frontBrightness = 80
@@ -596,6 +612,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
         let glassContainer: NSView
         let radius: CGFloat
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.appearance = appearance
@@ -606,23 +623,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             glassContainer = glass
             radius = 22
         } else {
-            let vfx = NSVisualEffectView()
-            vfx.appearance = appearance
-            vfx.material = .popover
-            vfx.wantsLayer = true
-            vfx.layer?.cornerRadius = 18
-            vfx.layer?.masksToBounds = true
-            contentClipView.translatesAutoresizingMaskIntoConstraints = false
-            vfx.addSubview(contentClipView)
-            NSLayoutConstraint.activate([
-                contentClipView.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
-                contentClipView.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
-                contentClipView.topAnchor.constraint(equalTo: vfx.topAnchor),
-                contentClipView.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
-            ])
-            glassContainer = vfx
+            glassContainer = makeFallbackVisualEffectView(wrapping: contentClipView, appearance: appearance)
             radius = 18
         }
+        #else
+        glassContainer = makeFallbackVisualEffectView(wrapping: contentClipView, appearance: appearance)
+        radius = 18
+        #endif
 
         let rootContainer = GlassPanelRootView(
             glassView: glassContainer,

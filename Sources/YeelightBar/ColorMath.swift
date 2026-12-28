@@ -12,7 +12,7 @@ enum ColorMath {
     ]
 
     /// Interpolates 2700K (#ffca87) -> 4600K (#fff1dc) -> 6500K (#d1e8ff),
-    /// matching the warm-to-cool lamp color curve from the Arch QML & Studio Glass design.
+    /// matching the warm-to-cool lamp color curve.
     static func kelvinColor(_ kelvin: Int) -> Color {
         let clamped = Double(max(FrontLightState.minKelvin, min(FrontLightState.maxKelvin, kelvin)))
         let t = (clamped - 2700.0) / 3800.0 * 2.0
